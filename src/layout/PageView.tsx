@@ -1,0 +1,256 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  MoreHorizontal, Lock, Stamp as StampIcon, FileDown, Printer, Copy, Trash2, Pin, PinOff, Layers, Grid3x3, GitCompare,
+  BookmarkPlus, ShieldCheck, FolderInput, Ruler, Eye, EyeOff, AlertCircle, Tag, X, FilePlus2, Columns2, Hash, FileCode2
+} from 'lucide-react';
+import type { Page, PaperStyle, StatusState } from '../types';
+import {
+  useStore, updatePage, putPage, setStatus, startNewRevision, statusLabel, nextRev, sealPage, trashPage, duplicatePage,
+  saveCustomKind, setUI, canEditPage, insertBlock, settings, vaultNotebooks, movePage, toast
+} from '../store';
+import { KINDS, kindName, kindIcon, kindDef } from '../kinds';
+import { BlockList } from '../editor/BlockList';
+import { Menu, type MenuEntry } from '../ui/Popover';
+import { ask, confirmDialog } from '../ui/Dialogs';
+import { countUnsourced } from '../calc/api';
+import { exportPageMarkdown, exportPageHtml, printPage } from '../features/export';
+import { focusBlock } from '../editor/focus';
+import { isoDateTime, relTime, longDate } from '../util/dates';
+
+const PAPERS: { id: PaperStyle; label: string }[] = [
+  { id: 'blank', label: 'Blank' }, { id: 'ruled', label: 'Ruled' }, { id: 'grid', label: '5 mm grid' },
+  { id: 'engineering', label: 'Engineering pad' }, { id: 'isometric', label: 'Isometric' }, { id: 'dot', label: 'Dot' }
+];
+
+export const STATUS_ORDER: StatusState[] = ['draft', 'check', 'checked', 'issued'];
+
+export function PageView({ pageId, embedded = false }: { pageId: string; embedded?: boolean }) {
+  const page = useStore((s) => s.pages[pageId]);
+  const vaultPaper = useStore((s) => s.vaults.find((v) => v.id === s.vaultId)?.settings.paper ?? 'blank');
+  if (!page || page.trashed) {
+    return <div className="page-missing empty">This page no longer exists.</div>;
+  }
+  const paper = page.paper ?? vaultPaper;
+  return (
+    <div className={`page-scroll paper-${paper}`} data-page={page.id}>
+      <article className={'page' + (page.locked ? ' is-locked' : '') + (page.sealed ? ' is-sealed' : '')}>
+        <PageHead page={page} embedded={embedded} />
+        <BlockList page={page} editable={!page.locked} embedded={false} />
+        <PageFoot page={page} />
+      </article>
+    </div>
+  );
+}
+
+function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
+  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const focusId = useStore((s) => s.ui.focusBlockId);
+  const nb = useStore((s) => s.notebooks[page.notebookId]);
+  const unsourced = useMemo(() => countUnsourced(page), [page]);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [statusMenu, setStatusMenu] = useState<HTMLElement | null>(null);
+  const KindIcon = kindIcon(page.kind);
+  const editable = canEditPage(page);
+  const def = kindDef(page.kind);
+
+  useEffect(() => {
+    if (focusId === '__title__' && titleRef.current) {
+      titleRef.current.focus();
+      const l = titleRef.current.value.length;
+      titleRef.current.setSelectionRange(l, l);
+      setUI({ focusBlockId: null });
+    }
+  }, [focusId]);
+
+  useEffect(() => {
+    const el = titleRef.current;
+    if (el) { el.style.height = '0'; el.style.height = el.scrollHeight + 'px'; }
+  }, [page.title]);
+
+  const statusItems: MenuEntry[] = [
+    { heading: `Rev ${page.rev} · ${statusLabel(page.status)}` },
+    ...STATUS_ORDER.filter((s) => s !== page.status && !page.locked).map((s) => ({
+      label: s === 'issued' ? `Issue as Rev ${page.rev}` : `Set ${statusLabel(s)}`,
+      icon: s === 'issued' ? Lock : StampIcon,
+      sub: s === 'issued' ? 'Locks the page; Rev stays intact forever' : s === 'check' ? 'Hand to a checker' : undefined,
+      onSelect: async () => {
+        if (s === 'issued') {
+          const ok = await confirmDialog({ title: `Issue Rev ${page.rev}?`, message: 'The page will be locked. Changes later start a new revision; this one stays intact and reachable.', confirm: 'Issue' });
+          if (!ok) return;
+        }
+        setStatus(page.id, s);
+      }
+    })),
+    ...(page.locked ? [{ label: `Start Rev ${nextRev(page.rev)}`, icon: FilePlus2, onSelect: () => startNewRevision(page.id) }] : []),
+    '-',
+    { label: 'Compare revisions', icon: GitCompare, onSelect: () => setUI({ compare: { pageId: page.id, a: 'current', b: 'current' } }) },
+    ...(page.statusLog.length ? [{ heading: 'Trail' } as MenuEntry, ...page.statusLog.slice(-6).reverse().map((e) => ({ label: `${statusLabel(e.state)} · Rev ${e.rev}`, sub: `${e.by} · ${isoDateTime(e.at)}`, disabled: true }))] : [])
+  ];
+
+  const moreItems: MenuEntry[] = [
+    {
+      label: 'Page kind', icon: Layers, sub: kindName(page.kind), disabled: !editable,
+      children: [
+        ...KINDS.map((k) => ({ label: k.name, icon: k.icon, onSelect: () => changeKind(page, k.id) })),
+        ...useStore.getState().customKinds.map((k) => ({ label: k.name, icon: StampIcon, onSelect: () => updatePage(page.id, { kind: `custom:${k.id}` }) }))
+      ]
+    },
+    { label: 'Paper', icon: Grid3x3, children: PAPERS.map((p) => ({ label: p.label + ((page.paper ?? settings().paper) === p.id ? '  ✓' : ''), onSelect: () => putPage(page.id, { paper: p.id }, { touch: false }) })) },
+    { label: page.showWorking ? 'Hide the working' : 'Show the working', icon: page.showWorking ? EyeOff : Eye, sub: 'Formula → numbers → result', onSelect: () => putPage(page.id, { showWorking: !page.showWorking }, { touch: false }) },
+    { label: `Units: ${(page.unitSystem ?? settings().units) === 'SI' ? 'SI' : 'US customary'}`, icon: Ruler, sub: 'Display only; inputs stay as typed', onSelect: () => putPage(page.id, { unitSystem: (page.unitSystem ?? settings().units) === 'SI' ? 'US' : 'SI' }, { touch: false }) },
+    {
+      label: 'Significant figures', icon: Hash, sub: String(page.sigFigs ?? settings().sigFigs), onSelect: async () => {
+        const v = await ask({ title: 'Significant figures for this page', initial: String(page.sigFigs ?? settings().sigFigs) });
+        const n = Number(v);
+        if (v && n >= 1 && n <= 12) putPage(page.id, { sigFigs: Math.round(n) }, { touch: false });
+      }
+    },
+    '-',
+    { label: page.pinned ? 'Unpin' : 'Pin to sidebar', icon: page.pinned ? PinOff : Pin, onSelect: () => putPage(page.id, { pinned: !page.pinned }, { touch: false }) },
+    { label: 'Open beside', icon: Columns2, sub: 'Split view', onSelect: () => setUI({ split: { kind: 'page', pageId: page.id } }) },
+    {
+      label: 'Move to notebook', icon: FolderInput, onSelect: async () => {
+        const nbs = vaultNotebooks().filter((n) => n.system !== 'journal');
+        const id = await ask({ title: 'Move page to', label: 'Notebook', options: nbs.map((n) => ({ value: n.id, label: `${n.icon} ${n.title}` })), confirm: 'Move' });
+        if (id) { movePage(page.id, id, null); toast('Moved'); }
+      }
+    },
+    { label: 'Duplicate', icon: Copy, onSelect: () => duplicatePage(page.id) },
+    {
+      label: 'Save as page kind', icon: BookmarkPlus, sub: 'Reuse this layout as a template', onSelect: async () => {
+        const n = await ask({ title: 'Save as page kind', label: 'Name', initial: page.title || kindName(page.kind) });
+        if (n) saveCustomKind(page.id, n);
+      }
+    },
+    ...(!page.sealed && (page.kind === 'journal' || page.kind === 'experiment') ? [{
+      label: 'Seal', icon: ShieldCheck, sub: 'Append-only from now on', onSelect: async () => {
+        if (await confirmDialog({ title: 'Seal this record?', message: 'After sealing, the page accepts only dated addenda at the bottom — like ruling a line under a lab notebook entry.', confirm: 'Seal' })) sealPage(page.id);
+      }
+    } as MenuEntry] : []),
+    '-',
+    { label: 'Print / PDF', icon: Printer, kbd: 'Ctrl+P', onSelect: () => printPage(page.id) },
+    { label: 'Export Markdown', icon: FileDown, onSelect: () => exportPageMarkdown(page) },
+    { label: 'Export single HTML file', icon: FileCode2, onSelect: () => exportPageHtml(page) },
+    '-',
+    { label: 'Move to trash', icon: Trash2, danger: true, disabled: page.locked, onSelect: () => trashPage(page.id) }
+  ];
+
+  return (
+    <header className="page-head">
+      <div className="ph-meta">
+        <span className="ph-kind"><KindIcon size={14} /> {kindName(page.kind)}</span>
+        {nb && !nb.system && <span className="ph-dot">·</span>}
+        {nb && !nb.system && <span className="muted">{nb.icon} {nb.title}</span>}
+        <span className="spacer" />
+        {unsourced > 0 && (
+          <button className="chip amber" onClick={() => setUI({ contextOpen: true, contextTab: 'quantities' })} title="Inputs without a source">
+            <AlertCircle size={11} /> {unsourced} input{unsourced > 1 ? 's' : ''} unsourced
+          </button>
+        )}
+        {page.kind !== 'journal' && page.kind !== 'capture' && (
+          <button className={`status-stamp st-${page.status}`} onClick={(e) => setStatusMenu(e.currentTarget)} title="Status">
+            {page.locked && <Lock size={11} />}
+            <span>{statusLabel(page.status)}</span>
+            <span className="st-rev">Rev {page.rev}</span>
+          </button>
+        )}
+        {!embedded && (
+          <button className="btn icon sm" onClick={(e) => setMenu(e.currentTarget)} aria-label="Page menu"><MoreHorizontal size={16} /></button>
+        )}
+      </div>
+
+      {page.locked && (
+        <div className="banner lock">
+          <Lock size={14} /> Rev {page.rev} is issued and locked.
+          <button className="btn sm outline" onClick={() => startNewRevision(page.id)}>Start Rev {nextRev(page.rev)}</button>
+        </div>
+      )}
+      {page.sealed && !page.locked && (
+        <div className="banner seal">
+          <ShieldCheck size={14} /> Sealed by {page.sealed.by} {relTime(page.sealed.at)}. Only dated addenda can be added.
+          <button className="btn sm outline" onClick={() => {
+            const id = insertBlock(page.id, null, 'stamp', { kind: 'addendum', at: Date.now(), by: settings().author });
+            if (id) focusBlock(id);
+          }}><FilePlus2 size={12} /> Add addendum</button>
+        </div>
+      )}
+
+      <textarea
+        ref={titleRef}
+        className="page-title serif"
+        rows={1}
+        value={page.title}
+        readOnly={!editable || page.kind === 'journal'}
+        placeholder={page.kind === 'capture' ? 'Untitled capture' : 'Untitled'}
+        onChange={(e) => updatePage(page.id, { title: e.target.value.replace(/\n/g, '') })}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || (e.key === 'ArrowDown')) {
+            e.preventDefault();
+            const first = page.blocks[0];
+            if (first) focusBlock(first.id, 'start');
+          }
+        }}
+      />
+
+      {Object.keys(page.header).length > 0 && (
+        <div className={'title-block' + (def?.printTitleBlock ? ' formal' : '')}>
+          {Object.entries(page.header).map(([k, v]) => (
+            <label key={k} className="tb-field">
+              <span className="tb-label">{k}</span>
+              <input className="tb-input" value={v} readOnly={!editable} onChange={(e) => updatePage(page.id, { header: { ...page.header, [k]: e.target.value } })} placeholder="—" />
+            </label>
+          ))}
+        </div>
+      )}
+
+      <Tags page={page} editable={editable} />
+
+      {menu && <Menu anchor={menu} items={moreItems} onClose={() => setMenu(null)} width={260} placement="bottom-end" />}
+      {statusMenu && <Menu anchor={statusMenu} items={statusItems} onClose={() => setStatusMenu(null)} width={270} placement="bottom-end" />}
+    </header>
+  );
+}
+
+function changeKind(page: Page, kind: Page['kind']) {
+  const def = kindDef(kind);
+  const header = { ...page.header };
+  for (const k of def?.header ?? []) if (!(k in header)) header[k] = k === 'By' ? settings().author : '';
+  const isEmpty = page.blocks.length <= 1 && !(page.blocks[0]?.data?.text);
+  updatePage(page.id, { kind, header, ...(isEmpty && def ? { blocks: def.blocks() } : {}) });
+}
+
+function Tags({ page, editable }: { page: Page; editable: boolean }) {
+  const [adding, setAdding] = useState(false);
+  const [v, setV] = useState('');
+  if (!page.tags.length && !editable) return null;
+  const add = () => {
+    const t = v.trim().replace(/^#/, '').toLowerCase();
+    if (t && !page.tags.includes(t)) putPage(page.id, { tags: [...page.tags, t] });
+    setV(''); setAdding(false);
+  };
+  return (
+    <div className="page-tags">
+      {page.tags.map((t) => (
+        <span key={t} className="chip tag-chip">
+          <button onClick={() => setUI({ searchOpen: true, searchQuery: '#' + t })}>#{t}</button>
+          {editable && <button className="tag-x" aria-label={`Remove tag ${t}`} onClick={() => putPage(page.id, { tags: page.tags.filter((x) => x !== t) })}><X size={10} /></button>}
+        </span>
+      ))}
+      {editable && (adding ? (
+        <input autoFocus className="input bare tag-input" value={v} placeholder="tag" onChange={(e) => setV(e.target.value)} onBlur={add}
+          onKeyDown={(e) => { if (e.key === 'Enter') add(); if (e.key === 'Escape') { setV(''); setAdding(false); } }} />
+      ) : (
+        <button className="chip hollow add-tag" onClick={() => setAdding(true)}><Tag size={10} /> tag</button>
+      ))}
+    </div>
+  );
+}
+
+function PageFoot({ page }: { page: Page }) {
+  return (
+    <footer className="page-foot xs muted">
+      Created {isoDateTime(page.createdAt)} · Edited {relTime(page.updatedAt)}
+      {page.capture?.place && <> · 📍 {page.capture.place.lat.toFixed(4)}, {page.capture.place.lon.toFixed(4)}</>}
+    </footer>
+  );
+}
