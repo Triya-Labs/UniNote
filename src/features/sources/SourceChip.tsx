@@ -24,7 +24,7 @@ export function SourceChip({ sourceId, label, locator }: { sourceId: string; lab
   const text = label && src && (label === src.title || label === src.identifier) ? shortLabel(src, pageTitle) : label ?? shortLabel(src, pageTitle);
   const title = !src ? 'This source was deleted from the Library'
     : src.superseded ? `Superseded${repl ? ` by ${shortLabel(repl)}` : ''} — ${src.title}`
-    : `${typeLabel(src)}: ${src.title}${locator ? ` (${locator})` : ''}`;
+    : `${typeLabel(src)}: ${src.title}${locator ? ` (${locator})` : ''}${src.fileId ? ' — click to open the PDF' : ''}`;
 
   const hoverIn = () => {
     clearTimeout(timer.current);
@@ -49,7 +49,17 @@ export function SourceChip({ sourceId, label, locator }: { sourceId: string; lab
         onPointerDown={(e) => e.stopPropagation()}
         onMouseEnter={hoverIn}
         onMouseLeave={hoverOut}
-        onClick={(e) => { e.stopPropagation(); e.preventDefault(); clearTimeout(timer.current); setOpen('pin'); }}
+        onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) hoverIn(); }}
+        onBlur={hoverOut}
+        onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen('pin'); } }}
+        onClick={(e) => {
+          e.stopPropagation(); e.preventDefault(); clearTimeout(timer.current);
+          // Flow D: a chip whose source has a PDF reopens it at the cited page; otherwise the card stays open.
+          // On touch screens (no hover) the first tap shows the card, which has the same button.
+          const noHover = window.matchMedia?.('(hover: none)').matches;
+          if (src?.fileId && !e.altKey && !noHover) { setOpen(null); openSourcePdf(src, locator); return; }
+          setOpen('pin');
+        }}
       >
         <Icon size={11} strokeWidth={2} />
         <span className="ellipsis">{text}</span>
