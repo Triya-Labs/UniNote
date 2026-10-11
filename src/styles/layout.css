@@ -556,7 +556,7 @@ button.crumb:hover {
   text-transform: uppercase;
   color: var(--ink-3);
 }
-.outline {
+.ctx-outline {
   display: flex;
   flex-direction: column;
 }

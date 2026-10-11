@@ -174,7 +174,7 @@ export const RichText = forwardRef<RichTextHandle, Props>(function RichText(
         className={'rt-view ' + className + (empty ? ' empty' : '')}
         data-placeholder={empty && (showPlaceholder || !editable) ? placeholder : undefined}
         tabIndex={editable ? 0 : -1}
-        onFocus={() => { if (editable) startEdit('end'); }}
+        onFocus={(e) => { if (editable && e.target === e.currentTarget) startEdit('end'); }}
         onMouseDown={(e) => {
           if (!editable || e.button !== 0) return;
           if ((e.target as HTMLElement).closest('a,button,.chip')) return;

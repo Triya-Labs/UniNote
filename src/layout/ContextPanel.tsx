@@ -67,7 +67,7 @@ function Outline({ page }: { page: Page }) {
   });
   if (!items.length) return <div className="empty"><ListTree size={22} />Headings and sections appear here.</div>;
   return (
-    <div className="outline">
+    <div className="ctx-outline">
       {items.map((it) => (
         <button key={it.id} className={'ol-item ol-' + it.kind} style={{ paddingLeft: 10 + (it.level - 1) * 12 }} onClick={() => openPage(page.id, it.id)}>
           {it.text}

@@ -128,7 +128,6 @@ export function CodeBlock({ block, editable, update, focus, clearFocus }: BlockP
 
 export function QuoteBlock({ block, page, editable, update, focus, clearFocus }: BlockProps<QuoteData>) {
   const d = block.data;
-  const src = useStore((s) => (d.sourceId ? s.sources[d.sourceId] : undefined));
   return (
     <figure className="quote">
       <blockquote>
@@ -136,17 +135,17 @@ export function QuoteBlock({ block, page, editable, update, focus, clearFocus }:
       </blockquote>
       <figcaption>
         {d.sourceId ? (
-          <SourceChip sourceId={d.sourceId} locator={d.locator} label={src ? src.identifier || src.title : undefined} />
+          <SourceChip sourceId={d.sourceId} locator={d.locator} />
         ) : (
           <button className="chip hollow" disabled={!editable} onClick={async (e) => {
-            const r = await pickSource(e.currentTarget);
+            const r = await pickSource(e.currentTarget, { locator: d.locator });
             if (r) update({ sourceId: r.sourceId, locator: r.locator ?? d.locator });
           }}>
             <BookMarked size={11} /> Excerpts always carry a source — add one
           </button>
         )}
         {d.sourceId && editable && (
-          <input className="input bare xs" style={{ width: 120, height: 22 }} placeholder="page / clause" value={d.locator ?? ''} onChange={(e) => update({ locator: e.target.value })} />
+          <input className="input bare xs quote-locator" style={{ width: 110, height: 22 }} placeholder="page / clause" aria-label="Page or clause" value={d.locator ?? ''} onChange={(e) => update({ locator: e.target.value })} />
         )}
       </figcaption>
     </figure>
