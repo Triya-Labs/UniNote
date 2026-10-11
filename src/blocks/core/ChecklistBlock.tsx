@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, User, CalendarClock, X, PenLine } from 'lucide-react';
 import type { BlockProps } from '../../editor/types';
 import type { ChecklistData, ChecklistItem } from '../../types';
@@ -99,10 +99,7 @@ export function ChecklistBlock({ block, page, editable, update, focus, clearFocu
                     </label>
                   )}
                   {it.due !== undefined && (
-                    <label className={'chip' + (overdue ? ' red' : it.due ? '' : ' hollow')}>
-                      <CalendarClock size={11} />
-                      <input className="chip-input" type="date" value={it.due} readOnly={!editable} onChange={(e) => setItem(it.id, { due: e.target.value })} />
-                    </label>
+                    <DateChip value={it.due} overdue={!!overdue} editable={editable} onChange={(due) => setItem(it.id, { due })} />
                   )}
                   {it.done && it.doneAt && <span className="chip green" title="Ticked">✓ {it.doneBy} · {relTime(it.doneAt)}</span>}
                 </div>
@@ -136,6 +133,25 @@ export function ChecklistBlock({ block, page, editable, update, focus, clearFocu
         </div>
       )}
     </div>
+  );
+}
+
+/** ISO-formatted date chip; the native picker opens on click (display never follows the browser locale). */
+function DateChip({ value, overdue, editable, onChange }: { value: string; overdue: boolean; editable: boolean; onChange: (v: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <button
+      type="button"
+      className={'chip date-chip' + (overdue ? ' red' : value ? '' : ' hollow')}
+      disabled={!editable}
+      title={overdue ? 'Overdue' : 'Due date'}
+      onClick={() => { const el = ref.current; if (!el) return; try { el.showPicker(); } catch { el.focus(); } }}
+    >
+      <CalendarClock size={11} />
+      <span className="tnum">{value || 'due'}</span>
+      {overdue && <span className="sr-only">overdue</span>}
+      <input ref={ref} className="date-chip-input" type="date" value={value} tabIndex={-1} aria-hidden onChange={(e) => onChange(e.target.value)} />
+    </button>
   );
 }
 

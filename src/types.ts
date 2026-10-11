@@ -273,24 +273,32 @@ export interface ChemistryData {
 export interface InkPoint {
   x: number;
   y: number;
-  p?: number; // pressure
+  p?: number; // pressure 0..1 (pen only; absent for mouse/touch)
 }
+/** One ink stroke or geometric mark. Coordinates are in the surface's design units (see each surface). */
 export interface InkStroke {
   id: ID;
   tool: 'pen' | 'highlighter';
+  /** Pen colour name ('ink' | 'blue' | 'red' | 'green' | 'amber' | 'violet' | 'teal' — theme-aware) or any CSS colour. */
   color: string;
+  /** Line width in design units. For `text` / `callout` it is the font size. */
   width: number;
+  /** Freehand: the sampled points. line/arrow/dimension/callout: [a, b]. rect/ellipse: two opposite corners of the
+   *  unrotated box. text: [anchor]. */
   points: InkPoint[];
-  shape?: 'line' | 'rect' | 'ellipse' | 'arrow' | 'dimension' | 'text';
-  text?: string; // for text / dimension value
+  shape?: 'line' | 'rect' | 'ellipse' | 'arrow' | 'dimension' | 'text' | 'callout';
+  text?: string; // for text / dimension value / callout. Dimension values may be "{{name}}" (a page quantity) or "4.2 m"
+  rot?: number; // rect / ellipse rotation about the box centre, radians
+  measured?: boolean; // image measure: the value is computed live from ImageData.scale
 }
-
 export interface SketchData {
   strokes: InkStroke[];
   paper: 'blank' | 'grid' | 'isometric' | 'log' | 'polar' | 'dot';
   height: number;
   caption: string;
   bg?: string; // optional background image file id (sketch over photo)
+  width?: number; // design width the strokes are drawn in (default 720); the drawing scales to the layout
+  bgOpacity?: number; // 0..1, background photo opacity (default 0.85)
 }
 
 export interface DiagramNode {
@@ -301,6 +309,7 @@ export interface DiagramNode {
   w: number;
   h: number;
   label: string;
+  rot?: number; // degrees, multiples of 90 (symbols such as resistors, valves, supports)
 }
 export interface DiagramEdge {
   id: ID;
@@ -308,6 +317,10 @@ export interface DiagramEdge {
   to: ID;
   label?: string;
   arrow?: boolean;
+  routing?: 'ortho' | 'straight'; // default: the diagram's routing
+  fromPort?: 'n' | 'e' | 's' | 'w'; // default: nearest side
+  toPort?: 'n' | 'e' | 's' | 'w';
+  dashed?: boolean;
 }
 export interface DiagramData {
   stencil: 'flowchart' | 'block' | 'freebody' | 'circuit' | 'pid' | 'truss';
@@ -315,15 +328,26 @@ export interface DiagramData {
   edges: DiagramEdge[];
   height: number;
   caption: string;
+  width?: number; // design width (default 720)
+  routing?: 'ortho' | 'straight'; // default 'ortho'
 }
 
 export interface ImageData {
   fileId?: ID;
   fileIds?: ID[]; // burst of photos (capture)
   caption: string;
+  /** Annotations on the main photo (fileId, or fileIds[0]). Coordinates: the photo is 1000 units wide. */
   annotations: InkStroke[];
-  scale?: { pxPerUnit: number; unit: string; refLength?: number }; // measuring
+  /** Measuring: annotation units per real unit. */
+  scale?: { pxPerUnit: number; unit: string; refLength?: number };
+  /** Display width in percent of the column: 35 (S) | 55 (M) | 75 (L) | 100 (full). Default 100. */
   width?: number;
+  /** Natural aspect ratio (height / width) per file id, cached for layout and annotation coordinates. */
+  aspects?: Record<ID, number>;
+  /** Burst photos: per-photo captions, annotations and scale for files other than the main one. */
+  captions?: Record<ID, string>;
+  marks?: Record<ID, InkStroke[]>;
+  scales?: Record<ID, { pxPerUnit: number; unit: string; refLength?: number }>;
 }
 
 export interface FileData {

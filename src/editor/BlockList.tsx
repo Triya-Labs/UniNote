@@ -145,6 +145,22 @@ const BlockShell = memo(function BlockShell({ block, page, pageEditable, focus, 
         const r = e.currentTarget.getBoundingClientRect();
         setDrop({ id: block.id, after: e.clientY > r.top + r.height / 2 });
       }}
+      onPointerDown={(e) => {
+        // Long-press replaces right-click on touch screens.
+        if (e.pointerType !== 'touch' || (e.target as HTMLElement).closest('textarea,input,canvas,svg,button,a')) return;
+        const x = e.clientX, y = e.clientY, el = e.currentTarget;
+        const t = setTimeout(() => { setMenuAt(el.querySelector('.grip') as HTMLElement ?? el); navigator.vibrate?.(10); }, 550);
+        const cancel = (ev: PointerEvent) => {
+          if (ev.type === 'pointermove' && Math.hypot(ev.clientX - x, ev.clientY - y) < 8) return;
+          clearTimeout(t);
+          window.removeEventListener('pointermove', cancel);
+          window.removeEventListener('pointerup', cancel);
+          window.removeEventListener('pointercancel', cancel);
+        };
+        window.addEventListener('pointermove', cancel);
+        window.addEventListener('pointerup', cancel);
+        window.addEventListener('pointercancel', cancel);
+      }}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest('textarea,input,canvas,svg')) return;
         e.preventDefault();

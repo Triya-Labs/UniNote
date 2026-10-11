@@ -185,7 +185,7 @@
 /* title block (header fields) */
 .title-block {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   margin: 14px 0 6px;
   border: var(--stroke-w) solid var(--line-2);
   border-radius: 8px;
@@ -657,8 +657,15 @@ mark {
   padding: 0;
   min-width: 0;
 }
-input[type='date'].chip-input {
-  width: 108px;
+.date-chip {
+  position: relative;
+}
+.date-chip-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  width: 100%;
 }
 .cl-actions {
   display: flex;
