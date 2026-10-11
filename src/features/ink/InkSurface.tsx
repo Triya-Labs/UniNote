@@ -617,7 +617,7 @@ export const InkSurface = forwardRef<InkSurfaceHandle, Props>(function InkSurfac
       const lt = lastTap.current;
       if (lt && now - lt.t < 340 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 40) {
         lastTap.current = null;
-        if (editable) undo();
+        if (editable && active) undo();
         return;
       }
       lastTap.current = { t: now, x: e.clientX, y: e.clientY };

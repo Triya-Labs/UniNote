@@ -457,3 +457,13 @@
     height: 66px;
   }
 }
+
+.au-static {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.au-static-marks {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}

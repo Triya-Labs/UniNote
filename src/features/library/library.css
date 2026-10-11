@@ -1,7 +1,15 @@
 /* The Library: a shelf of sources beside the notes. Two panes on desktop, stacked on phones. */
 
+.lib-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  container-type: inline-size;
+}
 .lib {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(320px, 400px) 1fr;
@@ -642,8 +650,8 @@
   }
 }
 
-/* ------------------------------------------------------------------ narrow: stacked */
-@media (max-width: 900px) {
+/* ------------------------------------------------------------------ narrow (phone, or beside the reader): stacked */
+@container (max-width: 820px) {
   .lib {
     grid-template-columns: 1fr;
   }
@@ -660,7 +668,7 @@
     visibility: visible;
   }
 }
-@media (max-width: 560px) {
+@container (max-width: 560px) {
   .lib-fields {
     grid-template-columns: 1fr;
     padding: 12px;

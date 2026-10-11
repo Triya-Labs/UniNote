@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Block, InkStroke, Page } from '../../types';
 import { useStore, patchBlock } from '../../store';
 import { InkSurface } from './InkSurface';
@@ -14,10 +14,13 @@ export const MARGIN_W = 150;
  */
 export function MarginInk({ page, block, editable }: { page: Page; block: Block; editable: boolean }) {
   const penActive = useStore((s) => s.ui.penActive);
+  const roomy = useRoomyMargin();
   const ref = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(0);
   const strokes = block.margin ?? [];
-  const show = strokes.length > 0 || (penActive && editable);
+  // The margin is a drawing surface only where the layout has a real margin column (desktop widths).
+  const canDraw = penActive && editable && roomy;
+  const show = strokes.length > 0 || canDraw;
 
   useLayoutEffect(() => {
     if (!show) return;
@@ -37,7 +40,7 @@ export function MarginInk({ page, block, editable }: { page: Page; block: Block;
   // Room for ink that runs past the block's bottom edge.
   const contentBottom = strokes.reduce((m, s) => Math.max(m, ...s.points.map((p) => p.y)), 0);
   const height = Math.max(h, 28);
-  const active = penActive && editable;
+  const active = canDraw;
 
   return (
     <div ref={ref} className={'margin-ink' + (active ? ' is-active' : '')} style={{ height }} aria-label={strokes.length ? 'Margin ink' : undefined}>
@@ -61,4 +64,16 @@ export function MarginInk({ page, block, editable }: { page: Page; block: Block;
       )}
     </div>
   );
+}
+
+const ROOMY = '(min-width: 1101px)';
+function useRoomyMargin() {
+  const [m, setM] = useState(() => typeof window === 'undefined' || window.matchMedia(ROOMY).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(ROOMY);
+    const f = () => setM(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, []);
+  return m;
 }

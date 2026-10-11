@@ -23,7 +23,12 @@ export function AudioBlock({ block, page, editable, update, focus, clearFocus, c
 
   return (
     <div className="au" ref={root}>
-      {d.fileId ? (
+      {d.fileId && ctx.print ? (
+        <div className="au-static small">
+          <Mic size={14} /> Voice memo{d.duration ? ` · ${fmtTime(d.duration)}` : ''}{d.recordedAt ? ` · ${new Date(d.recordedAt).toLocaleString()}` : ''}
+          {d.markers.length > 0 && <ol className="au-static-marks">{d.markers.map((m, i) => <li key={i}><span className="tnum">{fmtTime(m.t)}</span> {m.label}</li>)}</ol>}
+        </div>
+      ) : d.fileId ? (
         <Player block={block} page={page} editable={editable} update={update} focus={null} clearFocus={clearFocus} ctx={ctx} />
       ) : editable && !ctx.embedded && !ctx.print ? (
         <Recorder onDone={(r) => update(r)} />

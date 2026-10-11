@@ -45,11 +45,12 @@ export function SourceChip({ sourceId, label, locator }: { sourceId: string; lab
         aria-label={`Source: ${title}`}
         aria-expanded={!!open}
         data-source-id={sourceId}
-        onMouseDown={(e) => e.stopPropagation()}
+        // Don't take focus on press: inside rich text, focus would switch the paragraph into editing and swallow the click.
+        onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
         onPointerDown={(e) => e.stopPropagation()}
         onMouseEnter={hoverIn}
         onMouseLeave={hoverOut}
-        onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) hoverIn(); }}
+        onFocus={(e) => { e.stopPropagation(); if (e.currentTarget.matches(':focus-visible')) hoverIn(); }}
         onBlur={hoverOut}
         onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen('pin'); } }}
         onClick={(e) => {

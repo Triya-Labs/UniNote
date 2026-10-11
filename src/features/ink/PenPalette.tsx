@@ -1,6 +1,6 @@
 // The floating pen palette (ui.penActive). Docks to the left or right edge (drag to switch); bottom on phones.
 import { useEffect, useRef, useState } from 'react';
-import { GripVertical, GripHorizontal, Hand, X, Undo2 } from 'lucide-react';
+import { GripVertical, Hand, X, Undo2 } from 'lucide-react';
 import { useStore, setUI, useSettings, updateSettings } from '../../store';
 import { usePen, setPenState, activeColor, activeWidth, lastSurface } from './penStore';
 import { ToolButtons, PenOptions } from './tools';
@@ -71,7 +71,7 @@ export function PenPalette() {
       aria-orientation={dock === 'bottom' ? 'horizontal' : 'vertical'}
       style={drag ? { transform: `translate(${drag.dx}px, calc(-50% + ${drag.dy}px))` } : undefined}
     >
-      <button
+      {!phone && <button
         className="pp-grip"
         title={phone ? 'Pen palette' : 'Drag to the other edge for left- or right-handed use'}
         aria-label="Move palette"
@@ -81,8 +81,8 @@ export function PenPalette() {
         onPointerCancel={() => setDrag(null)}
         onDoubleClick={() => updateSettings({ dock: st.dock === 'left' ? 'right' : 'left' })}
       >
-        {dock === 'bottom' ? <GripHorizontal size={14} /> : <GripVertical size={14} />}
-      </button>
+        <GripVertical size={14} />
+      </button>}
       <ToolButtons vertical={dock !== 'bottom'} />
       <span className="pp-sep" />
       {showOpts && (
@@ -99,14 +99,14 @@ export function PenPalette() {
       >
         <Hand size={18} strokeWidth={1.9} />
       </button>
-      <button
-        className="ink-tool hide-phone-pp"
+      {!phone && <button
+        className="ink-tool"
         title="Undo the last stroke (Ctrl+Z inside a drawing, or double-tap with a finger)"
         aria-label="Undo last stroke"
         onClick={() => lastSurface.current?.undo()}
       >
         <Undo2 size={17} strokeWidth={1.9} />
-      </button>
+      </button>}
       <button className="ink-tool pp-close" title="Close palette (P)" aria-label="Close pen palette" onClick={() => setUI({ penActive: false })}>
         <X size={17} strokeWidth={2} />
       </button>

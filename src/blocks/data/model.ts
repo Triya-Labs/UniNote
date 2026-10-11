@@ -294,6 +294,6 @@ export function inferType(values: string[], decimal: Decimal): ColumnType {
   return 'text';
 }
 
-export const colWidth = (c: TableColumn) => c.width ?? (c.type === 'text' ? 180 : c.type === 'formula' ? 130 : c.type === 'date' ? 120 : c.type === 'choice' ? 130 : 110);
+export const colWidth = (c: TableColumn) => c.width ?? (c.type === 'text' ? 150 : c.type === 'formula' ? 130 : c.type === 'date' ? 120 : c.type === 'choice' ? 130 : 110);
 
 export type { ID };

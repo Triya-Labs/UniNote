@@ -138,7 +138,7 @@ export function FileBlock({ block, editable, update, focus, clearFocus, ctx }: B
           {d.addedAt && <span>Added {new Date(d.addedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}</span>}
           {excerpts > 0 && <span><Quote size={10} /> {excerpts} excerpt{excerpts === 1 ? '' : 's'}</span>}
         </div>
-        <div className="fb-actions">
+        {!ctx.print && <div className="fb-actions">
           {pdf
             ? <button className="btn sm primary" onClick={open}><BookOpenText size={14} /> Read</button>
             : <button className="btn sm outline" onClick={open}><ExternalLink size={14} /> Open</button>}
@@ -147,7 +147,8 @@ export function FileBlock({ block, editable, update, focus, clearFocus, ctx }: B
             ? <SourceChip sourceId={linked.id} />
             : !ctx.print && editable && <button className="btn sm fb-ghost" onClick={addToLibrary}><Library size={14} /> Add to Library</button>}
           {editable && !ctx.print && <button className="btn icon sm fb-ghost" onClick={() => input.current?.click()} title="Replace file" aria-label="Replace file"><RefreshCw size={14} /></button>}
-        </div>
+        </div>}
+        {ctx.print && linked && <div className="xs muted">{linked.identifier || linked.title}</div>}
       </div>
     </div>
   );

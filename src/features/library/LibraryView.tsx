@@ -165,6 +165,7 @@ export function LibraryView({ sourceId }: { sourceId?: string }) {
   };
 
   return (
+    <div className="lib-wrap">
     <div className={'lib' + (selected ? ' has-sel' : '')} {...dropProps}>
       <div className="lib-list-pane">
         <header className="lib-head">
@@ -255,6 +256,7 @@ export function LibraryView({ sourceId }: { sourceId?: string }) {
           </div>
         </div>
       )}
+    </div>
     </div>
   );
 }

@@ -128,7 +128,7 @@ const BlockShell = memo(function BlockShell({ block, page, pageEditable, focus, 
 
   if (!def) return <div className="block-missing">Unknown block “{block.type}”</div>;
   const Comp = def.Component;
-  const wide = block.wide ?? false;
+  const wide = block.wide ?? def.wide ?? false;
 
   return (
     <div
@@ -219,6 +219,7 @@ const BlockShell = memo(function BlockShell({ block, page, pageEditable, focus, 
 
 function BlockMenu({ anchor, page, block, editable, onClose }: { anchor: HTMLElement; page: Page; block: Block; editable: boolean; onClose: () => void }) {
   const idx = page.blocks.findIndex((b) => b.id === block.id);
+  const isWide = block.wide ?? BLOCKS[block.type]?.wide ?? false;
   const turnInto: MenuEntry[] = BLOCK_LIST.filter((d) => d.type !== block.type || d.presets).flatMap((d) => [
     { label: d.label, icon: d.icon, onSelect: () => turn(d.type) },
     ...(d.presets ?? []).map((p) => ({ label: p.label, icon: p.icon ?? d.icon, onSelect: () => turn(d.type, p.data) }))
@@ -272,7 +273,7 @@ function BlockMenu({ anchor, page, block, editable, onClose }: { anchor: HTMLEle
         { label: 'JSON', onSelect: () => { navigator.clipboard?.writeText(JSON.stringify(block, null, 2)); toast('Copied as JSON'); } }
       ]
     },
-    { label: block.wide ? 'Normal width' : 'Full width', icon: Maximize2, disabled: !editable, onSelect: () => patchBlock(page.id, block.id, { wide: !block.wide }) },
+    { label: isWide ? 'Normal width' : 'Full width', icon: Maximize2, disabled: !editable, onSelect: () => patchBlock(page.id, block.id, { wide: !isWide }) },
     { label: block.keepWhole ? 'Allow page break inside' : 'Keep whole when printing', icon: Scissors, disabled: !editable, onSelect: () => patchBlock(page.id, block.id, { keepWhole: !block.keepWhole }) },
     '-',
     { label: 'Delete', icon: Trash2, danger: true, kbd: 'Del', disabled: !editable, onSelect: () => removeBlock(page.id, block.id) }
