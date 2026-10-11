@@ -54,11 +54,11 @@ export function ImageBlock({ block, page, editable, update, focus, clearFocus, c
   const camIn = useRef<HTMLInputElement>(null);
   const addIn = useRef<HTMLInputElement>(null);
   const repIn = useRef<HTMLInputElement>(null);
-  const tool = usePen((s) => s.tool);
 
   useEffect(() => { if (idx >= files.length && files.length) setIdx(files.length - 1); }, [files.length, idx]);
   useEffect(() => { if (!editable) { setAnnotating(false); setMode(null); } }, [editable]);
-  useEffect(() => { if (focus != null) clearFocus(); }, [focus]); // eslint-disable-line
+  const fig = useRef<HTMLElement>(null);
+  useEffect(() => { if (focus != null) { fig.current?.focus({ preventScroll: true }); clearFocus(); } }, [focus]); // eslint-disable-line
 
   const ann = (id: ID): InkStroke[] => (id === files[0] ? d.annotations ?? [] : d.marks?.[id] ?? []);
   const scaleOf = (id: ID): Scale | undefined => (id === files[0] ? d.scale : d.scales?.[id]);
@@ -143,7 +143,7 @@ export function ImageBlock({ block, page, editable, update, focus, clearFocus, c
       return <div className="img-empty static"><ImageIcon size={18} /> <span>No photo</span>{d.caption && <span className="muted"> — {d.caption}</span>}</div>;
     }
     return (
-      <figure className="imgb" tabIndex={0} onPaste={onPaste} {...dropProps}>
+      <figure ref={fig} className="imgb" tabIndex={0} onPaste={onPaste} {...dropProps}>
         <div className={'img-empty' + (dragOver ? ' over' : '')}>
           <ImageIcon size={26} strokeWidth={1.5} className="img-empty-ico" />
           <div className="img-empty-title">Drop a photo or screenshot here</div>
@@ -219,7 +219,7 @@ export function ImageBlock({ block, page, editable, update, focus, clearFocus, c
   const statik = ctx.print || ctx.embedded;
 
   return (
-    <figure className={'imgb' + (annotationsActive ? ' annotating' : '') + (statik ? ' static' : '')} tabIndex={statik ? undefined : 0} onPaste={onPaste} {...dropProps} style={{ ['--imgw' as any]: widthPct + '%' }}>
+    <figure ref={fig} className={'imgb' + (annotationsActive ? ' annotating' : '') + (statik ? ' static' : '')} tabIndex={statik ? undefined : 0} onPaste={onPaste} {...dropProps} style={{ ['--imgw' as any]: widthPct + '%' }}>
       <div className={'img-frame' + (dragOver ? ' over' : '')}>
         <div className="img-stage" style={{ aspectRatio: `${IMG_W} / ${Hd}` }} onClick={() => { if (!annotationsActive && !statik) setLight(idx); }}>
           {url && <img src={url} alt={d.captions?.[cur] || d.caption || 'Photo'} draggable={false} onLoad={(e) => {

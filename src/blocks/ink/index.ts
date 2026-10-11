@@ -59,3 +59,4 @@ export const inkDefs: BlockDef[] = [
 ];
 
 export { SketchBlock, DiagramBlock, ImageBlock };
+export { inkBlockSvg } from './svg';

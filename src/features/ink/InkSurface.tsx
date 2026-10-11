@@ -112,7 +112,9 @@ export const InkSurface = forwardRef<InkSurfaceHandle, Props>(function InkSurfac
   const [cssPerUnit, setCssPerUnit] = useState(1);
   const [hidden, setHidden] = useState<Set<string> | null>(null);
   const [sel, setSel] = useState<string[] | null>(null);
-  const [text, setText] = useState<TextEdit | null>(null);
+  const [text, setTextState] = useState<TextEdit | null>(null);
+  const textRef = useRef<TextEdit | null>(null);
+  const setText = (t: TextEdit | null) => { textRef.current = t; setTextState(t); };
   const [dim, setDim] = useState<DimEdit | null>(null);
   const [hud, setHud] = useState<string | null>(null);
 
@@ -280,7 +282,7 @@ export const InkSurface = forwardRef<InkSurfaceHandle, Props>(function InkSurfac
     try { svg.setPointerCapture(e.pointerId); } catch { /* */ }
     ctm.current = svg.getScreenCTM()!.inverse();
     const p = toDesign(e);
-    if (text) { finishText(); return; }
+    if (textRef.current) { finishText(); return; }
 
     // Selection handles first.
     if (selBox && !barrelErase) {
@@ -639,8 +641,9 @@ export const InkSurface = forwardRef<InkSurfaceHandle, Props>(function InkSurfac
 
   // ---------------------------------------------------------------- text & dimension editing
 
-  function finishText(t: TextEdit | null = text) {
-    if (!t) return;
+  function finishText(t: TextEdit | null = textRef.current) {
+    if (!t || textRef.current !== t) return;
+    textRef.current = null;
     setText(null);
     const value = t.value.replace(/\s+$/, '');
     const list = strokesRef.current;

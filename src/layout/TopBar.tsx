@@ -55,7 +55,7 @@ export function TopBar() {
       </button>
       <button className="btn icon show-phone" onClick={() => setUI({ searchOpen: true })} aria-label="Search"><Search size={18} /></button>
       {ui.route.name === 'page' && (
-        <button className="btn icon hide-phone" aria-pressed={ui.penActive} onClick={() => setUI({ penActive: !ui.penActive })} title="Pen palette (P)" aria-label="Pen palette">
+        <button className="btn icon" aria-pressed={ui.penActive} onClick={() => setUI({ penActive: !ui.penActive })} title="Pen palette (P)" aria-label="Pen palette">
           <PenTool size={17} />
         </button>
       )}

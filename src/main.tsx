@@ -12,9 +12,10 @@ import './styles/layout.css';
 import './styles/editor.css';
 import './styles/views.css';
 import { App } from './App';
+import * as storeModule from './store';
 import { init, useStore } from './store';
 
-if (import.meta.env.DEV) (window as any).__store = useStore;
+if (import.meta.env.DEV) Object.assign(window as any, { __store: useStore, __app: storeModule });
 
 registerSW({ immediate: true });
 

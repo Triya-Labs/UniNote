@@ -63,15 +63,22 @@ export function Caption({ value, onChange, editable, pageId, focus, onFocused, p
 /** Static SVG markup of a React SVG element, with theme variables resolved to the light paper palette. */
 export function staticSvg(el: ReactElement): string {
   const html = renderToStaticMarkup(el);
-  return html.replace(/var\(--([\w-]+)\)/g, (_, n: string) => EXPORT_FALLBACK[n] ?? '#1c2230');
+  return resolveVars(html);
 }
 
-const EXPORT_FALLBACK: Record<string, string> = {
+/** Replace theme variables with the light paper palette (exports do not follow the screen theme). */
+export function resolveVars(s: string): string {
+  return s.replace(/var\(--([\w-]+)\)/g, (_, n: string) => EXPORT_FALLBACK[n] ?? '#1c2230');
+}
+
+export const EXPORT_FALLBACK: Record<string, string> = {
   'pen-ink': '#1c2230', 'pen-blue': '#2a59a3', 'pen-red': '#b83a28', 'pen-green': '#2c7a4b', 'pen-amber': '#d39a1c',
   'pen-violet': '#6b4fb3', 'pen-teal': '#1d7c7a', ink: '#1c2230', 'ink-2': '#464e5f', 'ink-3': '#7a8191', 'ink-4': '#a8adb8',
   paper: '#fffdf8', 'paper-2': '#faf7f0', raised: '#ffffff', accent: '#2a59a3', 'accent-soft': 'rgba(42,89,163,0.09)',
   amber: '#b77b12', red: '#b83a28', green: '#2c7a4b', line: '#e4dfd3', 'line-2': '#d6cfbf', 'line-strong': '#bdb4a1',
-  grid: 'rgba(42,89,163,0.10)', 'grid-strong': 'rgba(42,89,163,0.2)'
+  grid: 'rgba(42,89,163,0.10)', 'grid-strong': 'rgba(42,89,163,0.2)',
+  'amber-soft': 'rgba(201,138,27,0.13)', 'accent-soft-2': 'rgba(42,89,163,0.16)', 'red-soft': 'rgba(184,58,40,0.09)', 'green-soft': 'rgba(44,122,75,0.1)',
+  violet: '#6b4fb3', teal: '#1d7c7a'
 };
 
 /** Trigger a download of text / blob content. */

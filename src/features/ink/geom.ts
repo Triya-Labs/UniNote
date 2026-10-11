@@ -408,6 +408,8 @@ export function straighten(raw: Pt[]): Straightened | null {
     poly = poly.filter((_, k) => k !== i);
   }
   const isRect = poly.length === 4 && poly.every((_, k) => Math.abs(angAt(poly, k) - Math.PI / 2) < (28 * Math.PI) / 180);
+  // A polygon with clear corners that is not a rectangle (a triangle, a pentagon…) stays freehand.
+  if (!isRect && poly.length <= 6 && poly.every((_, k) => angAt(poly, k) < (125 * Math.PI) / 180)) return null;
 
   if (isRect) {
     // Orientation from the average edge direction (mod 90°).
@@ -436,7 +438,7 @@ export function straighten(raw: Pt[]): Straightened | null {
     return {
       shape: 'rect',
       points: [{ x: r2(c.x - w / 2), y: r2(c.y - h / 2) }, { x: r2(c.x + w / 2), y: r2(c.y + h / 2) }],
-      rot: rot ? r2(rot * 1000) / 1000 : undefined
+      rot: rot ? Math.round(rot * 10000) / 10000 : undefined
     };
   }
 
@@ -472,6 +474,6 @@ export function straighten(raw: Pt[]): Straightened | null {
   return {
     shape: 'ellipse',
     points: [{ x: r2(c.x - rx), y: r2(c.y - ry) }, { x: r2(c.x + rx), y: r2(c.y + ry) }],
-    rot: rot ? r2(rot * 1000) / 1000 : undefined
+    rot: rot ? Math.round(rot * 10000) / 10000 : undefined
   };
 }

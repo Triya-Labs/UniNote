@@ -461,7 +461,7 @@
 .rt-view {
   cursor: text;
 }
-.rt-view.empty[data-placeholder]::before,
+.rt-view.rt-empty[data-placeholder]::before,
 .rt-edit::placeholder {
   content: attr(data-placeholder);
   color: var(--ink-4);

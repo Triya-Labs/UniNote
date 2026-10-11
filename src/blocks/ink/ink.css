@@ -21,13 +21,13 @@
   min-height: 1.45em;
   padding: 2px 0;
 }
-.ink-caption .rt-view.empty {
+.ink-caption .rt-view.rt-empty {
   padding: 2px 0;
   text-align: left;
   color: inherit;
   font-size: inherit;
 }
-.ink-caption .rt-view.empty[data-placeholder]::before {
+.ink-caption .rt-view.rt-empty[data-placeholder]::before {
   font-style: italic;
 }
 
@@ -727,4 +727,14 @@
   .img-sizes {
     display: none;
   }
+}
+
+.diagram.editable .dg-node.sel,
+.diagram.editable .dg-port,
+.diagram.editable .dg-handle {
+  touch-action: none;
+}
+.ink-surface:active .sketch-hint {
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
 }

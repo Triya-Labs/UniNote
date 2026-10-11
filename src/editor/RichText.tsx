@@ -171,7 +171,7 @@ export const RichText = forwardRef<RichTextHandle, Props>(function RichText(
     return (
       <div
         ref={view}
-        className={'rt-view ' + className + (empty ? ' empty' : '')}
+        className={'rt-view ' + className + (empty ? ' rt-empty' : '')}
         data-placeholder={empty && (showPlaceholder || !editable) ? placeholder : undefined}
         tabIndex={editable ? 0 : -1}
         onFocus={(e) => { if (editable && e.target === e.currentTarget) startEdit('end'); }}

@@ -165,7 +165,9 @@ const EXPORT_VARS: Record<string, string> = {
   'pen-violet': '#6b4fb3', 'pen-teal': '#1d7c7a', ink: '#1c2230', 'ink-2': '#464e5f', 'ink-3': '#7a8191', 'ink-4': '#a8adb8',
   paper: '#fffdf8', 'paper-2': '#faf7f0', accent: '#2a59a3', amber: '#b77b12', red: '#b83a28', green: '#2c7a4b',
   line: '#e4dfd3', 'line-2': '#d6cfbf', 'line-strong': '#bdb4a1', grid: 'rgba(42,89,163,0.10)', 'grid-strong': 'rgba(42,89,163,0.2)',
-  raised: '#ffffff', 'accent-soft': 'rgba(42,89,163,0.09)', 'font-ui': 'Inter, system-ui, sans-serif', 'font-mono': 'monospace'
+  raised: '#ffffff', 'accent-soft': 'rgba(42,89,163,0.09)', 'font-ui': 'Inter, system-ui, sans-serif', 'font-mono': 'monospace',
+  'amber-soft': 'rgba(201,138,27,0.13)', 'accent-soft-2': 'rgba(42,89,163,0.16)', 'red-soft': 'rgba(184,58,40,0.09)', 'green-soft': 'rgba(44,122,75,0.1)',
+  violet: '#6b4fb3', teal: '#1d7c7a'
 };
 
 /** Serialise a live SVG element as a standalone SVG document with resolved colours. */
