@@ -1,0 +1,336 @@
+/* Scratch inbox */
+
+.scratch-view .sc-head {
+  align-items: flex-start;
+}
+.sc-head-ico {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.sc-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 9px;
+  margin-left: 6px;
+  border-radius: 15px;
+  font-size: 15px;
+  font-weight: 700;
+  vertical-align: 5px;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.sc-lede {
+  margin: 6px 0 0;
+  max-width: 620px;
+}
+.sc-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-bottom: 14px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.sc-keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.sc-keys kbd {
+  height: 18px;
+  min-width: 18px;
+  font-size: 10px;
+}
+
+.scratch-view > * {
+  max-width: 860px;
+}
+.sc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sc-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 10px;
+  cursor: default;
+  outline: none;
+  transition: transform var(--dur-slow) var(--ease-out), opacity var(--dur-slow) var(--ease-out), box-shadow var(--dur) var(--ease),
+    border-color var(--dur) var(--ease), max-height var(--dur-slow) var(--ease-out), margin var(--dur-slow) var(--ease-out);
+  animation: sc-in 280ms var(--ease-out) both;
+}
+@keyframes sc-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.sc-card:hover {
+  border-color: var(--line-2);
+  box-shadow: var(--shadow);
+}
+.sc-card.sel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
+}
+.sc-card.leaving-right {
+  transform: translateX(60px) scale(0.98);
+  opacity: 0;
+}
+.sc-card.leaving-up {
+  transform: translateY(-24px) scale(0.97);
+  opacity: 0;
+}
+.sc-card.leaving-out {
+  transform: scale(0.94);
+  opacity: 0;
+  filter: grayscale(1);
+}
+.sc-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.sc-time {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.sc-time b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.sc-title {
+  font-weight: 600;
+  font-size: var(--fs-lg);
+  line-height: 1.3;
+}
+.sc-photos {
+  display: flex;
+  gap: 6px;
+  overflow: hidden;
+}
+.sc-photo {
+  position: relative;
+  flex: 0 0 auto;
+  width: 92px;
+  height: 92px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-2);
+  border: var(--stroke-w) solid var(--line);
+}
+.sc-photo img,
+.sc-photo .thumb-ph {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.sc-photo-more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.5);
+  color: #fff;
+  font-size: 17px;
+}
+.sc-text {
+  font-size: var(--fs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sc-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.sc-ind {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sc-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  opacity: 0.55;
+  transition: opacity var(--dur);
+}
+.sc-card:hover .sc-acts,
+.sc-card.sel .sc-acts,
+.sc-card:focus-within .sc-acts {
+  opacity: 1;
+}
+@media (hover: none) {
+  .sc-acts {
+    opacity: 1;
+  }
+}
+.sc-acts kbd {
+  height: 16px;
+  min-width: 16px;
+  font-size: 9.5px;
+  margin-left: 2px;
+}
+
+.sc-zero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 40px 16px;
+  animation: fade-in var(--dur-slow) var(--ease);
+}
+.sc-zero-art {
+  width: 220px;
+  height: 150px;
+}
+.sc-zero h2 {
+  margin: 4px 0 0;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 600;
+}
+.sc-zero p {
+  margin: 0 0 8px;
+}
+.sc-zero-icons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.sc-zero-icons span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  background: var(--raised);
+  border: var(--stroke-w) solid var(--line);
+}
+.sc-zero-icons svg {
+  color: var(--accent);
+}
+
+/* dialogs */
+.sc-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sc-kinds .chip {
+  height: 28px;
+  padding: 0 10px;
+  cursor: pointer;
+}
+.sc-picklist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 3px;
+  border-radius: var(--r);
+  border: var(--stroke-w) solid var(--line);
+  background: var(--paper);
+}
+.sc-picklist.tall {
+  max-height: 46vh;
+}
+.sc-pick {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+.sc-pick.sel {
+  background: var(--accent-soft);
+}
+.sc-pick:disabled {
+  opacity: 0.5;
+}
+.sc-pick-ico {
+  width: 20px;
+  text-align: center;
+  display: inline-grid;
+  place-items: center;
+}
+.sc-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: var(--stroke-w) solid var(--line-2);
+  background: var(--raised);
+}
+.sc-search .input.bare:focus {
+  border-color: transparent;
+  background: transparent;
+}
+
+[data-field='true'] .sc-acts .btn {
+  height: 40px;
+  padding: 0 12px;
+  font-size: var(--fs-sm);
+}
+
+@media (max-width: 700px) {
+  .sc-act-l {
+    display: none;
+  }
+  .sc-acts {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .sc-acts .btn {
+    height: 36px;
+    flex: 1;
+  }
+  .sc-photo {
+    width: 76px;
+    height: 76px;
+  }
+  .scratch-view .view-head > .btn {
+    display: none;
+  }
+}
+
+.sc-open {
+  cursor: pointer;
+}
+.sc-text.sc-open:hover {
+  color: var(--accent);
+}

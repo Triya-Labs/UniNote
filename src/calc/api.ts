@@ -3,8 +3,17 @@
 // other modules (tables, plots, property cards, search, sketch dimensions) depend on them.
 import { create, all, type MathJsInstance } from 'mathjs';
 import type { ID, Page } from '../types';
+import { evaluatePage, pageCountUnsourced } from './engine';
 
 export const math: MathJsInstance = create(all, { number: 'number', precision: 14 });
+
+// Engineering units mathjs lacks. Wrapped so a hot reload never throws on re-definition.
+for (const [name, def] of [
+  ['ksi', '1000 psi'], ['rpm', '1 / min'], ['cP', '1 mPa s'], ['cSt', '1 mm^2 / s'], ['mph', '1 mi / h'],
+  ['gpm', '1 gal / min'], ['tonf', '2000 lbf'], ['Nm', '1 N m']
+] as const) {
+  try { math.createUnit(name, def); } catch { /* exists */ }
+}
 
 export interface QuantityInfo {
   name: string;
@@ -32,6 +41,22 @@ export interface EvalResult {
   error?: string;
 }
 
+/** Normalise symbol characters (°C, µ, ², ·) to mathjs spellings, but keep gauge/absolute markers. */
+export function normaliseUnitChars(s: string): string {
+  return s
+    .replace(/°C|℃/g, 'degC')
+    .replace(/°F|℉/g, 'degF')
+    .replace(/°R/g, 'degR')
+    .replace(/(\d)\s*°(?![CFR])/g, '$1 deg')
+    .replace(/^°$/, 'deg')
+    .replace(/Ω/g, 'ohm')
+    .replace(/µ|μ/g, 'u')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/⁴/g, '^4')
+    .replace(/·|×/g, '*');
+}
+
 /** Normalise engineering-friendly unit spellings to mathjs ones. */
 export function normaliseUnits(s: string): string {
   return s
@@ -46,10 +71,12 @@ export function normaliseUnits(s: string): string {
     .replace(/\bpsi\(a\)|\bpsia\b/g, 'psi')
     .replace(/²/g, '^2')
     .replace(/³/g, '^3')
+    .replace(/⁴/g, '^4')
     .replace(/·/g, '*');
 }
 
-function dimSig(u: any): string {
+/** Dimension signature of a mathjs Unit, e.g. "L1" for length, "M1L-1T-2" for pressure. */
+export function dimSig(u: any): string {
   if (!u || !u.dimensions) return '';
   const names = ['M', 'L', 'T', 'I', 'Θ', 'N', 'J', 'A', 'b'];
   return u.dimensions.map((p: number, i: number) => (p ? names[i] + p : '')).join('');
@@ -125,16 +152,29 @@ export function formatValue(v: any, sig = 3, unit?: string): string {
   try { return math.format(v, { precision: sig }); } catch { return String(v); }
 }
 
+const SUP: Record<string, string> = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '.': '·' };
+
 export function prettyUnit(u: string): string {
-  return u.replace(/\s+/g, '').replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\*/g, '·').replace(/degC/g, '°C').replace(/degF/g, '°F').replace(/\bdeg\b/g, '°').replace(/ohm/g, 'Ω').replace(/\bu(?=[a-zA-Z])/g, 'µ');
+  return u
+    .trim()
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s*\*\s*/g, '·')
+    .replace(/\s+/g, '·')
+    .replace(/\^\((-?\d+(?:\.\d+)?)\)|\^(-?\d+(?:\.\d+)?)/g, (_, a: string, b: string) => [...(a ?? b)].map((c) => SUP[c] ?? c).join(''))
+    .replace(/degC/g, '°C')
+    .replace(/degF/g, '°F')
+    .replace(/degR/g, '°R')
+    .replace(/\bdeg\b/g, '°')
+    .replace(/ohm/g, 'Ω')
+    .replace(/\bu(?=[a-zA-Z])/g, 'µ');
 }
 
-/** All named quantities on a page, in order. (Calc module implements fully.) */
-export function pageQuantities(_page: Page): QuantityInfo[] {
-  return [];
+/** All named quantities on a page, in order (one evaluation, shared with the calc blocks). */
+export function pageQuantities(page: Page): QuantityInfo[] {
+  return evaluatePage(page).quantities;
 }
 
-/** Number of calculation inputs without a source. (Calc module implements fully.) */
-export function countUnsourced(_page: Page): number {
-  return 0;
+/** Number of calculation inputs without a source. Counted on calculation sheets (page.kind 'calc'). */
+export function countUnsourced(page: Page): number {
+  return pageCountUnsourced(page);
 }

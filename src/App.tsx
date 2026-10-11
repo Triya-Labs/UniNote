@@ -22,6 +22,7 @@ import { CompareView } from './features/history/CompareView';
 import { PrintView } from './features/print/PrintView';
 import { PenPalette } from './features/ink/PenPalette';
 import { LockScreen } from './features/settings/LockScreen';
+import { BackupReminder } from './features/export';
 import { X } from 'lucide-react';
 
 export function App() {
@@ -137,6 +138,7 @@ export function App() {
       <SourcePickerHost />
       <DialogHost />
       <InstallNudge />
+      <BackupReminder />
       <Toasts />
       <LockScreen />
     </div>

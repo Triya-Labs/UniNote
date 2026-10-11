@@ -177,6 +177,10 @@
   background: var(--green-soft);
   color: var(--green);
 }
+.banner.review {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
 .banner.seal {
   background: var(--violet-soft);
   color: var(--violet);
@@ -293,6 +297,7 @@
   transition: background var(--dur) var(--ease);
 }
 .block-body {
+  grid-column: 2;
   min-width: 0;
   padding: 2px 0;
 }

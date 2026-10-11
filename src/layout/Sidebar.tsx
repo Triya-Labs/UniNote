@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   ChevronRight, ChevronLeft, Plus, Inbox, CalendarDays, Library, Search, Pin, Clock, MoreHorizontal, ClipboardList,
-  ListTodo, Bookmark, Settings, ChevronsUpDown, FolderPlus, Trash2, Pencil, FilePlus2, Check, X, PanelLeftClose
+  ListTodo, Bookmark, Settings, Download, ChevronsUpDown, FolderPlus, Trash2, Pencil, FilePlus2, Check, X, PanelLeftClose
 } from 'lucide-react';
 import type { ID, Notebook, Page } from '../types';
 import {
@@ -9,6 +9,7 @@ import {
   updateNotebook, deleteNotebook, movePage, trashPage, switchVault, createVault, deleteView, currentPageId
 } from '../store';
 import { kindIcon } from '../kinds';
+import { exportNotebook, exportNotebookHtml } from '../features/export';
 import { useShallow } from 'zustand/react/shallow';
 import { Menu, type MenuEntry } from '../ui/Popover';
 import { ask, confirmDialog } from '../ui/Dialogs';
@@ -196,6 +197,9 @@ function NotebookNode({ nb, curId }: { nb: Notebook; curId: ID | null }) {
     { label: 'New page', icon: FilePlus2, onSelect: () => setUI({ newPageOpen: { notebookId: nb.id } }) },
     { label: 'Registers', icon: ClipboardList, onSelect: () => navigate({ name: 'register', notebookId: nb.id }) },
     { label: 'Actions', icon: ListTodo, onSelect: () => navigate({ name: 'actions', notebookId: nb.id }) },
+    '-',
+    { label: 'Export Markdown (zip)', icon: Download, onSelect: () => exportNotebook(nb.id) },
+    { label: 'Export single HTML file', icon: Download, onSelect: () => exportNotebookHtml(nb.id) },
     '-',
     { label: 'Rename', icon: Pencil, onSelect: async () => { const t = await ask({ title: 'Rename notebook', initial: nb.title }); if (t) updateNotebook(nb.id, { title: t }); } },
     { label: 'Icon', children: EMOJIS.map((e) => ({ label: e, onSelect: () => updateNotebook(nb.id, { icon: e }) })) },

@@ -209,6 +209,10 @@ export interface CalcData {
   units?: Record<string, string>; // line name -> preferred display unit
   sigFigs?: Record<string, number>; // per-line override
   lineSources?: Record<string, SourceRef[]>; // per-input sourcing
+  /** Borrowed values (@Page.name) as first seen: key "<pageId>.<name>[.<prop>]" — warns when the origin changes. */
+  refs?: Record<string, { pageId: ID; value: string; si?: number }>;
+  /** Per-block "show the working" (overrides page.showWorking when set). */
+  working?: boolean;
 }
 
 export type ColumnType = 'text' | 'number' | 'date' | 'choice' | 'time' | 'formula';

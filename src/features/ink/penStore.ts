@@ -137,3 +137,6 @@ if (typeof window !== 'undefined') {
 
 /** True while a pen touches the screen (and briefly after): touches are then the palm and are ignored. */
 export const palmBlocked = () => penDown > 0 || Date.now() - lastPenUp < 350;
+
+/** The ink surface the user drew on last (the palette's undo button acts on it). */
+export const lastSurface: { current: { undo: () => void; redo: () => void } | null } = { current: null };

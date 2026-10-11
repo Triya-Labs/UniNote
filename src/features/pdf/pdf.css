@@ -1,0 +1,386 @@
+/* The built-in PDF reader (split pane). */
+
+.split-pane:has(> .pdf-pane) > .split-close {
+  display: none;
+}
+
+.pdf-pane {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  outline: none;
+  position: relative;
+}
+
+/* ------------------------------------------------------------------ toolbar */
+.pdf-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 46px;
+  padding: 6px 8px;
+  background: var(--panel);
+  border-bottom: var(--stroke-w) solid var(--line);
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pdf-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 34%;
+  padding: 0 4px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.pdf-title svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.pdf-pager {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px 0 4px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  border: var(--stroke-w) solid var(--line);
+  font-size: var(--fs-sm);
+  flex-shrink: 0;
+}
+.pdf-pager .input.bare {
+  height: 26px;
+  padding: 0 2px;
+  text-align: right;
+  font-size: var(--fs-sm);
+}
+.pdf-zoom {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.pdf-zoom-val {
+  min-width: 58px;
+  justify-content: center;
+  gap: 3px;
+  font-size: var(--fs-xs);
+}
+.pdf-modes {
+  flex-shrink: 0;
+}
+.pdf-modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+@container (max-width: 640px) {
+  .pdf-ml {
+    display: none;
+  }
+}
+@container (max-width: 520px) {
+  .pdf-title {
+    display: none;
+  }
+  .pdf-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    overflow: visible;
+  }
+  .pdf-zoom-val {
+    min-width: 46px;
+  }
+}
+
+.pdf-find {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 12px;
+  background: var(--panel);
+  border-bottom: var(--stroke-w) solid var(--line);
+  animation: pdf-drop var(--dur) var(--ease-out);
+}
+.pdf-find .input.bare {
+  flex: 1;
+  min-width: 80px;
+  height: 30px;
+}
+.pdf-find-count {
+  min-width: 64px;
+  text-align: right;
+}
+@keyframes pdf-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.pdf-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  font-size: var(--fs-xs);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-bottom: var(--stroke-w) solid var(--line);
+  animation: pdf-drop var(--dur) var(--ease-out);
+}
+.pdf-hint .btn {
+  margin-left: auto;
+  height: 24px;
+}
+
+/* ------------------------------------------------------------------ pages */
+.pdf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+  overscroll-behavior: contain;
+}
+.pdf-pages {
+  position: relative;
+  min-width: 100%;
+}
+.pdf-page {
+  position: absolute;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), var(--shadow);
+  overflow: hidden;
+}
+.pdf-canvas,
+.pdf-canvas canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+[data-theme='dark'] .pdf-canvas canvas {
+  filter: brightness(0.9) contrast(1.02);
+}
+.pdf-page-ph {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #c9c6be;
+  font-size: 28px;
+  font-weight: 600;
+}
+.pdf-text {
+  position: absolute;
+  inset: 0;
+}
+
+/* pdf.js text layer (subset of pdf_viewer.css) */
+.pdf-page .textLayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 0;
+}
+.pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.pdf-page .textLayer > :not(.markedContent),
+.pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+}
+.pdf-page .textLayer span.markedContent {
+  top: 0;
+  height: 0;
+}
+.pdf-page .textLayer ::selection {
+  background: rgba(42, 89, 163, 0.28);
+}
+.pdf-page .textLayer br::selection {
+  background: transparent;
+}
+.pdf-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+.pdf-find-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-found {
+  position: absolute;
+  margin: -1px -2px;
+  padding: 1px 2px;
+  box-sizing: content-box;
+  border-radius: 3px;
+  background: rgba(240, 170, 40, 0.42);
+  mix-blend-mode: multiply;
+}
+.pdf-found.cur {
+  background: rgba(230, 120, 10, 0.55);
+  box-shadow: 0 0 0 1.5px rgba(200, 100, 0, 0.7);
+}
+
+/* highlights (persisted excerpts) */
+.pdf-hl-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-hl {
+  position: absolute;
+  background: rgba(240, 190, 60, 0.36);
+  mix-blend-mode: multiply;
+  border-radius: 2px;
+  animation: pdf-hl-in var(--dur-slow) var(--ease-out);
+}
+.pdf-hl.fig {
+  background: rgba(42, 89, 163, 0.05);
+  mix-blend-mode: normal;
+  outline: 1.5px dashed rgba(42, 89, 163, 0.55);
+  outline-offset: 2px;
+}
+@keyframes pdf-hl-in {
+  from {
+    opacity: 0;
+  }
+}
+.pdf-hl-marks {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+}
+.pdf-hl-mark {
+  position: absolute;
+  left: 4px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: #c98a1b;
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  z-index: 3;
+  opacity: 0.85;
+  transition: transform var(--dur) var(--spring), opacity var(--dur);
+}
+.pdf-hl-mark.fig {
+  background: #2a59a3;
+}
+.pdf-hl-mark:hover,
+.pdf-hl-mark:focus-visible {
+  opacity: 1;
+  transform: scale(1.18);
+}
+
+/* clip tool */
+.pdf-pane[data-mode='clip'] .pdf-text {
+  pointer-events: none;
+}
+.pdf-clip-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  cursor: crosshair;
+  touch-action: none;
+}
+.pdf-clip-box {
+  position: absolute;
+  border: 1.5px solid #2a59a3;
+  background: rgba(42, 89, 163, 0.1);
+  box-shadow: 0 0 0 9999px rgba(20, 24, 32, 0.18);
+  border-radius: 2px;
+}
+.pdf-pane[data-mode='excerpt'] .pdf-page .textLayer :is(span) {
+  cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%23b77b12' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m9 11-6 6v3h9l3-3'/><path d='m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4'/></svg>") 3 17, text;
+}
+
+/* floating selection action */
+.pdf-selpop {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r);
+  background: var(--raised);
+  border: var(--stroke-w) solid var(--line-2);
+  box-shadow: var(--shadow-lg);
+  animation: pdf-pop var(--dur) var(--spring);
+}
+@keyframes pdf-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+
+.pdf-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  min-height: 240px;
+  padding: 24px;
+  text-align: center;
+  color: var(--ink-3);
+}
+.spin {
+  animation: pdf-spin 0.9s linear infinite;
+}
+@keyframes pdf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* On tablets and phones the split pane is hidden by the layout; the reader takes the whole screen instead. */
+@media (max-width: 1100px) {
+  .is-split .split-pane:has(> .pdf-pane) {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    border: 0;
+    background: var(--bg);
+    animation: pdf-full-in var(--dur-slow) var(--ease-out);
+  }
+}
+@keyframes pdf-full-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+[data-field='true'] .pdf-bar .btn.icon.sm {
+  width: 40px;
+  height: 40px;
+}

@@ -18,6 +18,7 @@ import { SourceChip } from '../features/sources/SourceChip';
 import { MarginInk } from '../features/ink/MarginInk';
 import { ask } from '../ui/Dialogs';
 import { blockToMarkdown } from './markdown';
+import { copyBlockRich, copyBlockImage } from '../features/export';
 
 /** Renders the blocks of a page. */
 export function BlockList({ page, editable, embedded = false }: { page: Page; editable: boolean; embedded?: boolean }) {
@@ -264,6 +265,8 @@ function BlockMenu({ anchor, page, block, editable, onClose }: { anchor: HTMLEle
     },
     {
       label: 'Copy as', icon: ClipboardCopy, children: [
+        { label: 'Rich content', onSelect: () => copyBlockRich(page, block.id) },
+        { label: 'Image', onSelect: () => copyBlockImage(page, block.id) },
         { label: 'Markdown', onSelect: () => { navigator.clipboard?.writeText(blockToMarkdown(block, page)); toast('Copied as Markdown'); } },
         { label: 'Plain source', onSelect: () => { navigator.clipboard?.writeText(plainSource(block)); toast('Copied source'); } },
         { label: 'JSON', onSelect: () => { navigator.clipboard?.writeText(JSON.stringify(block, null, 2)); toast('Copied as JSON'); } }

@@ -215,6 +215,20 @@ async function maybeSnapshot(p: Page, force = false) {
   await db.snapshots.put(snap);
 }
 
+/** Keep the state a page had before its first edit this session, so nothing written earlier is lost. */
+function baselineSnapshot(p: Page) {
+  const hash = JSON.stringify([p.title, p.blocks, p.header]);
+  lastSnapshot[p.id] = { at: 0, hash };
+  db.snapshots.where('pageId').equals(p.id).sortBy('at').then((all) => {
+    const last = all.at(-1);
+    if (last && JSON.stringify([last.title, last.blocks, last.header]) === hash) return;
+    return db.snapshots.put({
+      id: uid(), pageId: p.id, at: p.updatedAt, title: p.title,
+      blocks: structuredClone(p.blocks), header: { ...p.header }, author: settings().author
+    });
+  }).catch(() => {});
+}
+
 /** Force a history snapshot of the page right now (e.g. before restore). */
 export async function snapshotNow(pageId: ID) {
   const p = get().pages[pageId];
@@ -299,6 +313,13 @@ export async function createVault(name: string) {
   await createSystemNotebooks(v.id);
   set({ vaults: [...get().vaults, v] });
   await switchVault(v.id);
+}
+
+export function renameVault(name: string) {
+  const v = vault();
+  const nv = { ...v, name };
+  set({ vaults: get().vaults.map((x) => (x.id === v.id ? nv : x)) });
+  db.vaults.put(nv);
 }
 
 export async function refreshStorage() {
@@ -470,6 +491,7 @@ export function putPage(id: ID, patch: Partial<Page> | ((p: Page) => Partial<Pag
   const p = get().pages[id];
   if (!p) return;
   const pp = typeof patch === 'function' ? patch(p) : patch;
+  if (!lastSnapshot[id] && ('blocks' in pp || 'title' in pp || 'header' in pp)) baselineSnapshot(p);
   const np = { ...p, ...pp, updatedAt: opts.touch === false ? p.updatedAt : Date.now() };
   set({ pages: { ...get().pages, [id]: np } });
   dirtyPages.add(id);

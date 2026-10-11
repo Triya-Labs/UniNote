@@ -79,6 +79,7 @@ export function shortLabel(s?: Source, pageTitle?: string): string {
   if (s.identifier) return s.identifier;
   if (s.kind === 'page') return clip(pageTitle ?? s.title, 32);
   if (s.kind === 'assumption') return 'Assumed';
+  if (s.kind === 'measurement' && s.instrument && s.title === `Measured with ${s.instrument}`) return clip(s.instrument);
   if (s.kind === 'document' && s.authors && s.year) return `${etAl(s.authors)} ${s.year}`;
   return clip(s.title || 'Untitled source');
 }

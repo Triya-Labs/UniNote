@@ -14,6 +14,8 @@ import type { ID, PageKind, PaperStyle } from '../types';
 
 // ------------------------------------------------------------------ Status strip
 
+const syncPreview = () => { try { return localStorage.getItem('uninote.sync.preview') === '1' || localStorage.getItem('uninote.sync.preview') === 'true'; } catch { return false; } };
+
 export function StatusStrip() {
   const saveState = useStore((s) => s.saveState);
   const storage = useStore((s) => s.storage);
@@ -39,7 +41,7 @@ export function StatusStrip() {
       <button className={'st-item st-state ' + state.tone} onClick={() => setDetail(true)}>
         {state.icon} <span className="st-label">{state.text}</span>
       </button>
-      <span className="st-item hide-phone muted"><CloudOff size={13} /> Sync off</span>
+      <span className="st-item hide-phone muted"><CloudOff size={13} /> {syncPreview() ? 'Sync preview · not transmitting' : 'Sync off'}</span>
       {!online && <span className="st-item amber"><WifiOff size={13} /> <span className="st-label">Offline — everything still works</span></span>}
       <span className="spacer" />
       {page && page.kind !== 'journal' && page.kind !== 'capture' && <span className="st-item hide-phone muted tnum">Rev {page.rev}</span>}

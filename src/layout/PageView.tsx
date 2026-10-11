@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MoreHorizontal, Lock, Stamp as StampIcon, FileDown, Printer, Copy, Trash2, Pin, PinOff, Layers, Grid3x3, GitCompare,
-  BookmarkPlus, ShieldCheck, FolderInput, Ruler, Eye, EyeOff, AlertCircle, Tag, X, FilePlus2, Columns2, Hash, FileCode2
+  BookmarkPlus, ShieldCheck, Send, Inbox, FolderInput, Ruler, Eye, EyeOff, AlertCircle, Tag, X, FilePlus2, Columns2, Hash, FileCode2
 } from 'lucide-react';
 import type { Page, PaperStyle, StatusState } from '../types';
 import {
@@ -13,7 +13,7 @@ import { BlockList } from '../editor/BlockList';
 import { Menu, type MenuEntry } from '../ui/Popover';
 import { ask, confirmDialog } from '../ui/Dialogs';
 import { countUnsourced } from '../calc/api';
-import { exportPageMarkdown, exportPageHtml, printPage } from '../features/export';
+import { exportPageMarkdown, exportPageHtml, printPage, exportReviewFile, pickAndImportReview } from '../features/export';
 import { focusBlock } from '../editor/focus';
 import { isoDateTime, relTime, longDate } from '../util/dates';
 
@@ -131,6 +131,8 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
     { label: 'Print / PDF', icon: Printer, kbd: 'Ctrl+P', onSelect: () => printPage(page.id) },
     { label: 'Export Markdown', icon: FileDown, onSelect: () => exportPageMarkdown(page) },
     { label: 'Export single HTML file', icon: FileCode2, onSelect: () => exportPageHtml(page) },
+    { label: 'Send for review', icon: Send, sub: 'A file a checker opens in their UniNote', onSelect: () => exportReviewFile(page) },
+    { label: 'Import review…', icon: Inbox, sub: 'Merge a checker’s comments and stamp', onSelect: () => pickAndImportReview() },
     '-',
     { label: 'Move to trash', icon: Trash2, danger: true, disabled: page.locked, onSelect: () => trashPage(page.id) }
   ];
@@ -165,7 +167,12 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
           <button className="btn sm outline" onClick={() => startNewRevision(page.id)}>Start Rev {nextRev(page.rev)}</button>
         </div>
       )}
-      {page.sealed && !page.locked && (
+      {page.props?.['uninote.review'] && (
+        <div className="banner review">
+          <Inbox size={14} /> Review copy — add comments and stamp a status, then send it back from the History tab. The author's blocks can't be edited here.
+        </div>
+      )}
+      {page.sealed && !page.locked && !page.props?.['uninote.review'] && (
         <div className="banner seal">
           <ShieldCheck size={14} /> Sealed by {page.sealed.by} {relTime(page.sealed.at)}. Only dated addenda can be added.
           <button className="btn sm outline" onClick={() => {
