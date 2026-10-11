@@ -42,6 +42,15 @@ export function Popover({
     setPos({ left, top });
   }, [anchor, placement]);
 
+  // autoFocus can't land while the layer is still hidden for measuring; focus once it is placed.
+  useEffect(() => {
+    if (!pos) return;
+    const root = ref.current;
+    if (!root || root.contains(document.activeElement)) return;
+    const el = root.querySelector<HTMLElement>('[data-autofocus], input:not([type=checkbox]):not([type=radio]), textarea');
+    el?.focus({ preventScroll: true });
+  }, [pos != null]); // eslint-disable-line
+
   useEffect(() => {
     const down = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();

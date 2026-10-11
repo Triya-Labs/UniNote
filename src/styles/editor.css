@@ -250,7 +250,17 @@
   color: var(--ink);
 }
 .add-tag {
-  opacity: 0.6;
+  opacity: 0;
+  transition: opacity var(--dur);
+}
+.page-head:hover .add-tag,
+.add-tag:focus-visible {
+  opacity: 0.7;
+}
+@media (hover: none) {
+  .add-tag {
+    opacity: 0.6;
+  }
 }
 .add-tag:hover {
   opacity: 1;
@@ -285,6 +295,13 @@
 .block-body {
   min-width: 0;
   padding: 2px 0;
+}
+.block[data-type='text'] > .block-body {
+  padding: 0;
+}
+.block[data-type='text'] + .block[data-type='text'] .tb-bullet,
+.block[data-type='text'] + .block[data-type='text'] .tb-numbered {
+  margin-top: -2px;
 }
 .block.wide .block-body {
   grid-column: 2 / 4;

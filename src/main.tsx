@@ -12,7 +12,9 @@ import './styles/layout.css';
 import './styles/editor.css';
 import './styles/views.css';
 import { App } from './App';
-import { init } from './store';
+import { init, useStore } from './store';
+
+if (import.meta.env.DEV) (window as any).__store = useStore;
 
 registerSW({ immediate: true });
 

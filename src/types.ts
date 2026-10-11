@@ -220,6 +220,7 @@ export interface TableColumn {
   options?: string[];
   formula?: string; // for type formula, e.g. "T_out - T_in"
   width?: number;
+  total?: 'sum' | 'avg' | 'min' | 'max' | 'none'; // totals-row function for numeric columns
 }
 export interface TableData {
   title?: string;
@@ -231,6 +232,7 @@ export interface TableData {
 
 export interface DataLogData extends TableData {
   running?: boolean;
+  startedAt?: number; // epoch ms when recording was last started
 }
 
 export interface PlotSeries {
@@ -251,6 +253,8 @@ export interface PlotData {
   xLabel?: string;
   yLabel?: string;
   chart: 'line' | 'scatter';
+  timeAxis?: 'elapsed' | 'clock'; // time columns on x: minutes from first row, or clock labels
+  height?: number;
 }
 
 export interface PropertyCardData {
@@ -258,6 +262,8 @@ export interface PropertyCardData {
   title: string;
   category: 'material' | 'fluid' | 'component' | 'other';
   props: { key: string; label?: string; value: string }[]; // value is a quantity string e.g. "250 MPa"
+  note?: string; // e.g. "Reference values — verify for your design"
+  reference?: string; // where reference values came from, e.g. "CODATA 2018"
 }
 
 export interface ChemistryData {
@@ -326,6 +332,7 @@ export interface FileData {
   size?: number;
   mime?: string;
   sourceId?: ID;
+  addedAt?: number; // when the file was attached
 }
 
 export interface AudioData {
@@ -333,6 +340,8 @@ export interface AudioData {
   duration?: number;
   markers: { t: number; label: string }[];
   caption: string;
+  peaks?: number[]; // 0..1 level samples for the waveform (about 10 per second)
+  recordedAt?: number;
 }
 
 export interface MirrorData {
@@ -382,6 +391,14 @@ export interface Source {
   createdAt: number;
   updatedAt: number;
   bibtex?: string;
+  bibKey?: string; // citation key for BibTeX export
+  container?: string; // journal / book title / proceedings
+  volume?: string;
+  issue?: string;
+  pageRange?: string; // e.g. "112-130"
+  /** PDF highlights; rects are [x, y, w, h] as fractions of the page width / height; page is 1-based. */
+  highlights?: { id: ID; page: number; rects: number[][]; text: string; at: number; blockId?: ID; pageId?: ID }[];
+  lastPage?: number; // last page read in the PDF reader
 }
 
 export interface SourceRef {
