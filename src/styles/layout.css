@@ -1029,6 +1029,10 @@ button.st-item:hover {
   }
   .toasts {
     bottom: 84px;
+    width: calc(100vw - 24px);
+  }
+  .toast {
+    width: 100%;
   }
   .view {
     padding: 20px 16px 60px;
@@ -1057,4 +1061,70 @@ button.st-item:hover {
 [data-field='true'] .bb-capture {
   width: 72px;
   height: 72px;
+}
+
+/* ---------------------------------------------------------------- crash, boot error and tab overlays */
+.crash {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--paper, #f6f3ec);
+  color: var(--ink, #1c1c1c);
+}
+.crash-view {
+  min-height: 60vh;
+  align-content: center;
+}
+.crash-view h2 {
+  margin: 0 0 8px;
+}
+.crash-card {
+  max-width: 520px;
+  width: 100%;
+  padding: 26px 26px 22px;
+  border-radius: 16px;
+  background: var(--panel, #fff);
+  border: var(--stroke-w, 1px) solid var(--line, #ddd);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.crash-card h1 {
+  font: 600 22px/1.2 var(--font-serif, serif);
+  margin: 4px 0 0;
+}
+.crash-msg {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--paper-2, #f1ede4);
+  font: 12px/1.45 var(--font-mono, monospace);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow: auto;
+}
+.tab-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(20, 24, 30, 0.55);
+  backdrop-filter: blur(3px);
+}
+/* phone: one state icon in the top bar (the status strip is hidden there) */
+.st-phone {
+  display: none;
+}
+.st-phone.amber svg { color: var(--amber); }
+.st-phone.red svg { color: var(--red); }
+.st-phone.green svg { color: var(--green); }
+@media (max-width: 700px) {
+  .st-phone {
+    display: inline-flex;
+  }
 }

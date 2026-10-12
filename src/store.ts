@@ -9,6 +9,11 @@ import { isoDate, longDate } from './util/dates';
 import { makeBlock, cloneBlocks } from './blocks/defaults';
 import { kindDef } from './kinds';
 import { seedVault } from './seed';
+import { classifyDbError, SCHEMA_VERSION } from './db';
+import { safeBoot, clearCrash, errorText } from './boot';
+import { claimWriter, type TabRole } from './tabs';
+import { snapshotsToDrop } from './util/snapshots';
+import { hashPin, isLegacyPin, PIN_LEN_KEY } from './features/settings/pin';
 
 // ------------------------------------------------------------------ UI state
 
@@ -50,6 +55,8 @@ export interface Toast {
   text: string;
   tone?: 'ok' | 'warn' | 'err';
   action?: { label: string; run: () => void };
+  /** Stays until dismissed or its action runs. */
+  sticky?: boolean;
 }
 
 export type SaveState = 'saved' | 'saving' | 'error';
@@ -70,6 +77,10 @@ export interface AppState {
   installPrompt: any | null;
   toasts: Toast[];
   ui: UIState;
+  /** Set when the database could not be opened; the app shows a boot error screen instead of the splash. */
+  bootError: { kind: 'version' | 'storage'; message: string } | null;
+  /** 'writer' owns the vault in this browser; 'reader' is a second tab (read-only); 'yielded' handed over to another tab. */
+  tab: TabRole;
 }
 
 const defaultSettings = (): VaultSettings => ({
@@ -123,7 +134,9 @@ export const useStore = create<AppState>(() => ({
   online: typeof navigator !== 'undefined' ? navigator.onLine : true,
   installPrompt: null,
   toasts: [],
-  ui: initialUI()
+  ui: initialUI(),
+  bootError: null,
+  tab: 'writer'
 }));
 
 const get = useStore.getState;
@@ -182,12 +195,19 @@ function scheduleFlush() {
   flushTimer = setTimeout(flush, 350);
 }
 
+let saveErrorShown = false;
+let retryTimer: any = null;
+let persistAsked = false;
+
 export async function flush() {
   const s = get();
+  if (s.tab !== 'writer') { dirtyPages.clear(); dirtyNotebooks.clear(); dirtySources.clear(); set({ saveState: 'saved' }); return; }
+  const pageIds = [...dirtyPages], nbIds = [...dirtyNotebooks], srcIds = [...dirtySources];
+  if (!pageIds.length && !nbIds.length && !srcIds.length) { set({ saveState: 'saved' }); return; }
   try {
-    const pages = [...dirtyPages].map((id) => s.pages[id]).filter(Boolean);
-    const nbs = [...dirtyNotebooks].map((id) => s.notebooks[id]).filter(Boolean);
-    const srcs = [...dirtySources].map((id) => s.sources[id]).filter(Boolean);
+    const pages = pageIds.map((id) => s.pages[id]).filter(Boolean);
+    const nbs = nbIds.map((id) => s.notebooks[id]).filter(Boolean);
+    const srcs = srcIds.map((id) => s.sources[id]).filter(Boolean);
     dirtyPages.clear(); dirtyNotebooks.clear(); dirtySources.clear();
     await db.transaction('rw', db.pages, db.notebooks, db.sources, db.snapshots, async () => {
       if (pages.length) await db.pages.bulkPut(pages);
@@ -196,10 +216,37 @@ export async function flush() {
       for (const p of pages) await maybeSnapshot(p);
     });
     set({ saveState: 'saved' });
+    saveErrorShown = false;
+    if (!persistAsked) { persistAsked = true; autoPersist(); }
   } catch (e) {
-    console.error(e);
+    console.error('[UniNote] save failed', e);
+    // Keep the edits queued so the next flush retries them; nothing in memory is lost.
+    pageIds.forEach((id) => dirtyPages.add(id));
+    nbIds.forEach((id) => dirtyNotebooks.add(id));
+    srcIds.forEach((id) => dirtySources.add(id));
     set({ saveState: 'error' });
+    if (!saveErrorShown) {
+      saveErrorShown = true;
+      const quota = /quota|QuotaExceeded|full/i.test(errorText(e));
+      toast(quota ? 'Could not save — this device is out of storage space. Free space or export a backup now.' : 'Could not save: ' + errorText(e), {
+        tone: 'err', sticky: true, action: { label: 'Back up now', run: () => navigate({ name: 'settings' }) }
+      });
+    }
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(flush, 15_000);
   }
+}
+
+/** Ask the browser to keep this origin's data once, after the first real save (silent on Chrome; a prompt on Firefox). */
+async function autoPersist() {
+  try {
+    if (get().storage.persisted) return;
+    const key = 'uninote.persist.asked';
+    const last = Number(localStorage.getItem(key) ?? 0);
+    if (Date.now() - last < 7 * 864e5) return;
+    localStorage.setItem(key, String(Date.now()));
+    await requestPersist();
+  } catch { /* ignore */ }
 }
 
 async function maybeSnapshot(p: Page, force = false) {
@@ -213,6 +260,69 @@ async function maybeSnapshot(p: Page, force = false) {
     blocks: structuredClone(p.blocks), header: { ...p.header }, author: settings().author
   };
   await db.snapshots.put(snap);
+  await thinSnapshots(p.id);
+}
+
+/** Apply the history thinning policy (see util/snapshots.ts) to one page. Runs inside the flush transaction. */
+async function thinSnapshots(pageId: ID) {
+  const all = await db.snapshots.where('pageId').equals(pageId).toArray();
+  const drop = snapshotsToDrop(all);
+  if (drop.length) await db.snapshots.bulkDelete(drop);
+}
+
+/** Remove snapshots, revisions and now-orphaned files that belonged to deleted pages. */
+export async function purgeHistoryFor(pageIds: ID[]) {
+  if (!pageIds.length) return;
+  await db.snapshots.where('pageId').anyOf(pageIds).delete();
+  await db.revisions.where('pageId').anyOf(pageIds).delete();
+}
+
+/** Every file id referenced by live pages, sources and custom kinds in the current vault. */
+export function referencedFileIds(s: AppState = get()): Set<ID> {
+  const ids = new Set<ID>();
+  const scan = (blocks: Block[]) => {
+    for (const b of blocks) {
+      const d = b.data ?? {};
+      if (d.fileId) ids.add(d.fileId);
+      if (Array.isArray(d.fileIds)) d.fileIds.forEach((x: ID) => ids.add(x));
+      if (b.type === 'sketch' && d.bg) ids.add(d.bg);
+    }
+  };
+  for (const p of Object.values(s.pages)) if (p.vaultId === s.vaultId && !p.trashed) scan(p.blocks);
+  for (const src of Object.values(s.sources)) if (src.vaultId === s.vaultId && src.fileId) ids.add(src.fileId);
+  for (const k of s.customKinds) if (k.vaultId === s.vaultId) scan(k.blocks);
+  return ids;
+}
+
+/** Delete files in this vault that no live page, source or kind references any more. Returns bytes freed. */
+export async function purgeOrphanFiles(): Promise<number> {
+  const live = referencedFileIds();
+  // Files referenced by revisions and snapshots of live pages stay too (history must restore).
+  const livePages = vaultPages().map((p) => p.id);
+  const hist = [...(await db.revisions.where('pageId').anyOf(livePages).toArray()), ...(await db.snapshots.where('pageId').anyOf(livePages).toArray())];
+  for (const h of hist) for (const b of h.blocks) { const d: any = b.data ?? {}; if (d.fileId) live.add(d.fileId); if (Array.isArray(d.fileIds)) d.fileIds.forEach((x: ID) => live.add(x)); if (b.type === 'sketch' && d.bg) live.add(d.bg); }
+  const all = await db.files.where('vaultId').equals(get().vaultId).toArray();
+  const dead = all.filter((f) => !live.has(f.id));
+  let bytes = 0;
+  for (const f of dead) bytes += f.size;
+  if (dead.length) await db.files.bulkDelete(dead.map((f) => f.id));
+  refreshStorage();
+  return bytes;
+}
+
+/** Permanently delete every trashed page in the vault with its history, then drop orphaned files. */
+export async function emptyTrash(): Promise<{ pages: number; bytes: number }> {
+  await flush();
+  const s = get();
+  const trashed = Object.values(s.pages).filter((p) => p.vaultId === s.vaultId && p.trashed);
+  const ids = trashed.map((p) => p.id);
+  const rest = { ...s.pages };
+  ids.forEach((id) => delete rest[id]);
+  set({ pages: rest });
+  await db.pages.bulkDelete(ids);
+  await purgeHistoryFor(ids);
+  const bytes = await purgeOrphanFiles();
+  return { pages: ids.length, bytes };
 }
 
 /** Keep the state a page had before its first edit this session, so nothing written earlier is lost. */
@@ -243,26 +353,54 @@ export function getRevisions(pageId: ID): Promise<Revision[]> {
   return db.revisions.where('pageId').equals(pageId).sortBy('at');
 }
 
-window.addEventListener?.('beforeunload', () => { if (dirtyPages.size) flush(); });
+const anyDirty = () => dirtyPages.size > 0 || dirtyNotebooks.size > 0 || dirtySources.size > 0;
+window.addEventListener?.('beforeunload', () => { if (anyDirty()) flush(); });
+// Mobile browsers rarely fire beforeunload; flushing when the tab is hidden is the reliable path.
+document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'hidden' && anyDirty()) flush(); });
 
 // ------------------------------------------------------------------ init
 
 export async function init() {
-  let vaults = await db.vaults.toArray();
-  if (!vaults.length) {
-    const v: Vault = { id: uid(), name: 'Work', createdAt: Date.now(), settings: defaultSettings() };
-    await db.vaults.put(v);
-    await db.meta.put({ key: 'vaultId', value: v.id });
-    vaults = [v];
-    await createSystemNotebooks(v.id);
-    await seedVault(v.id);
+  try {
+    await db.open();
+    let vaults = await db.vaults.toArray();
+    if (!vaults.length) {
+      const v: Vault = { id: uid(), name: 'Work', createdAt: Date.now(), settings: defaultSettings() };
+      await db.vaults.put(v);
+      await db.meta.put({ key: 'vaultId', value: v.id });
+      await db.meta.put({ key: 'schemaVersion', value: SCHEMA_VERSION });
+      vaults = [v];
+      await createSystemNotebooks(v.id);
+      await seedVault(v.id);
+    }
+    await migrateSettings(vaults);
+    const role = await claimWriter();
+    const vaultId = (await db.meta.get('vaultId'))?.value ?? vaults[0].id;
+    await loadVault(vaults, vaultId);
+    if (role === 'writer') setTimeout(clearCrash, 20_000);
+  } catch (e) {
+    console.error('[UniNote] could not open the database', e);
+    set({ bootError: classifyDbError(e), ready: false });
+    return;
   }
-  const vaultId = (await db.meta.get('vaultId'))?.value ?? vaults[0].id;
-  await loadVault(vaults, vaultId);
 
   window.addEventListener('online', () => set({ online: true }));
   window.addEventListener('offline', () => set({ online: false }));
   refreshStorage();
+}
+
+/** One-off data migrations that need the app (not just Dexie): hash plain-text PINs from the prototype. */
+async function migrateSettings(vaults: Vault[]) {
+  for (const v of vaults) {
+    const pin = v.settings.lockPin;
+    if (isLegacyPin(pin)) {
+      try { localStorage.setItem(PIN_LEN_KEY + ':' + v.id, String(pin!.length)); } catch { /* ignore */ }
+      const hashed = await hashPin(pin!);
+      const nv = { ...v, settings: { ...v.settings, lockPin: hashed } };
+      await db.vaults.put(nv);
+      Object.assign(v, nv);
+    }
+  }
 }
 
 async function createSystemNotebooks(vaultId: ID) {
@@ -295,9 +433,10 @@ async function loadVault(vaults: Vault[], vaultId: ID) {
     ready: true
   });
   // Open the last page used, or today's Journal.
-  const last = (await db.meta.get('lastPage:' + vaultId))?.value;
+  const last = safeBoot ? undefined : (await db.meta.get('lastPage:' + vaultId))?.value;
   const target = last && get().pages[last] && !get().pages[last].trashed ? last : ensureJournal(isoDate());
   setUI({ route: { name: 'page', pageId: target }, back: [], focusBlockId: last ? null : get().pages[target]?.blocks.at(-1)?.id ?? null });
+  if (safeBoot) toast('UniNote opened on the Journal because the last launch crashed. Your notes are intact.', { tone: 'warn', sticky: true, action: { label: 'OK', run: () => {} } });
   void v;
 }
 
@@ -308,6 +447,7 @@ export async function switchVault(vaultId: ID) {
 }
 
 export async function createVault(name: string) {
+  if (!canWrite()) return;
   const v: Vault = { id: uid(), name, createdAt: Date.now(), settings: { ...settings(), onboarded: true } };
   await db.vaults.put(v);
   await createSystemNotebooks(v.id);
@@ -372,13 +512,19 @@ export function openPage(pageId: ID, blockId?: ID) {
 
 export function toast(text: string, opts: Omit<Toast, 'id' | 'text'> = {}) {
   const t: Toast = { id: uid(), text, ...opts };
-  set({ toasts: [...get().toasts, t] });
-  setTimeout(() => set({ toasts: get().toasts.filter((x) => x.id !== t.id) }), opts.action ? 6000 : 3200);
+  set({ toasts: [...get().toasts.filter((x) => !(x.sticky && x.text === text)), t] });
+  if (!opts.sticky) setTimeout(() => set({ toasts: get().toasts.filter((x) => x.id !== t.id) }), opts.action ? 6000 : 3200);
+  return t.id;
+}
+
+export function dismissToast(id: ID) {
+  set({ toasts: get().toasts.filter((x) => x.id !== id) });
 }
 
 // ------------------------------------------------------------------ settings
 
 export function updateSettings(patch: Partial<VaultSettings>) {
+  if (!canWrite()) return;
   const v = vault();
   const nv = { ...v, settings: { ...v.settings, ...patch } };
   set({ vaults: get().vaults.map((x) => (x.id === v.id ? nv : x)) });
@@ -388,6 +534,7 @@ export function updateSettings(patch: Partial<VaultSettings>) {
 // ------------------------------------------------------------------ notebooks
 
 export function createNotebook(title: string, icon = '📘', color = 'blue'): ID {
+  if (!canWrite()) return '';
   const now = Date.now();
   const order = Math.max(0, ...vaultNotebooks().map((n) => n.order)) + 1;
   const nb: Notebook = { id: uid(), vaultId: get().vaultId, title, icon, color, order, createdAt: now, updatedAt: now };
@@ -399,13 +546,14 @@ export function createNotebook(title: string, icon = '📘', color = 'blue'): ID
 
 export function updateNotebook(id: ID, patch: Partial<Notebook>) {
   const nb = get().notebooks[id];
-  if (!nb) return;
+  if (!nb || !canWrite()) return;
   set({ notebooks: { ...get().notebooks, [id]: { ...nb, ...patch, updatedAt: Date.now() } } });
   dirtyNotebooks.add(id);
   scheduleFlush();
 }
 
 export async function deleteNotebook(id: ID) {
+  if (!canWrite()) return;
   const pages = vaultPages().filter((p) => p.notebookId === id);
   const { [id]: _, ...rest } = get().notebooks;
   const allPages = { ...get().pages };
@@ -413,6 +561,8 @@ export async function deleteNotebook(id: ID) {
   set({ notebooks: rest, pages: allPages });
   await db.notebooks.delete(id);
   await db.pages.bulkDelete(pages.map((p) => p.id));
+  await purgeHistoryFor(pages.map((p) => p.id));
+  purgeOrphanFiles().catch(() => {});
   const cur = currentPageId();
   if (cur && pages.some((p) => p.id === cur)) navigate({ name: 'page', pageId: ensureJournal(isoDate()) }, { replace: true });
 }
@@ -432,6 +582,7 @@ export interface NewPageOpts {
 }
 
 export function createPage(o: NewPageOpts): ID {
+  if (!canWrite()) return '';
   const now = Date.now();
   const kind = o.kind ?? 'free';
   let blocks = o.blocks;
@@ -487,9 +638,17 @@ export function createPage(o: NewPageOpts): ID {
 }
 
 /** Low-level page write. Use for metadata; respects nothing — callers check locks. */
+let readOnlyWarned = 0;
+/** True when this tab may write. Read-only tabs get one warning per 5 s. */
+export function canWrite(): boolean {
+  if (get().tab === 'writer') return true;
+  if (Date.now() - readOnlyWarned > 5000) { readOnlyWarned = Date.now(); toast('UniNote is open in another tab. Use that tab, or take over from the banner.', { tone: 'warn' }); }
+  return false;
+}
+
 export function putPage(id: ID, patch: Partial<Page> | ((p: Page) => Partial<Page>), opts: { touch?: boolean } = {}) {
   const p = get().pages[id];
-  if (!p) return;
+  if (!p || !canWrite()) return;
   const pp = typeof patch === 'function' ? patch(p) : patch;
   if (!lastSnapshot[id] && ('blocks' in pp || 'title' in pp || 'header' in pp)) baselineSnapshot(p);
   const np = { ...p, ...pp, updatedAt: opts.touch === false ? p.updatedAt : Date.now() };
@@ -782,6 +941,7 @@ export function updateComment(pageId: ID, id: ID, patch: Partial<Page['comments'
 // ------------------------------------------------------------------ sources
 
 export function addSource(src: Partial<Source> & { title: string }): ID {
+  if (!canWrite()) return '';
   const now = Date.now();
   const s: Source = { id: uid(), vaultId: get().vaultId, kind: 'document', createdAt: now, updatedAt: now, ...src } as Source;
   set({ sources: { ...get().sources, [s.id]: s } });
@@ -792,13 +952,14 @@ export function addSource(src: Partial<Source> & { title: string }): ID {
 
 export function updateSource(id: ID, patch: Partial<Source>) {
   const s = get().sources[id];
-  if (!s) return;
+  if (!s || !canWrite()) return;
   set({ sources: { ...get().sources, [id]: { ...s, ...patch, updatedAt: Date.now() } } });
   dirtySources.add(id);
   scheduleFlush();
 }
 
 export async function deleteSource(id: ID) {
+  if (!canWrite()) return;
   const { [id]: _, ...rest } = get().sources;
   set({ sources: rest });
   await db.sources.delete(id);
@@ -808,12 +969,24 @@ export async function deleteSource(id: ID) {
 
 const urlCache = new Map<ID, string>();
 
+export class StorageFullError extends Error { constructor(m: string) { super(m); this.name = 'StorageFullError'; } }
+
+/** Store a file. Throws StorageFullError (after showing a toast) when the browser refuses; callers may simply abort. */
 export async function putFile(file: Blob, name = 'file', extra: Partial<FileRec> = {}): Promise<ID> {
+  if (!canWrite()) throw new StorageFullError('This tab is read-only');
   const rec: FileRec = {
     id: uid(), vaultId: get().vaultId, name: (file as File).name || name, mime: file.type || 'application/octet-stream',
     size: file.size, blob: file, createdAt: Date.now(), ...extra
   };
-  await db.files.put(rec);
+  try {
+    await db.files.put(rec);
+  } catch (e) {
+    console.error('[UniNote] file store failed', e);
+    const quota = /quota|QuotaExceeded|full/i.test(errorText(e));
+    toast(quota ? `Could not store “${rec.name}” — this device is out of storage space.` : `Could not store “${rec.name}”: ${errorText(e)}`, { tone: 'err', sticky: true, action: { label: 'Storage', run: () => navigate({ name: 'settings' }) } });
+    refreshStorage();
+    throw new StorageFullError(errorText(e));
+  }
   refreshStorage();
   return rec.id;
 }
@@ -836,6 +1009,7 @@ export async function updateFile(id: ID, patch: Partial<FileRec>) {
 // ------------------------------------------------------------------ views & kinds
 
 export function saveView(name: string, query: string): ID {
+  if (!canWrite()) return '';
   const v: SavedView = { id: uid(), vaultId: get().vaultId, name, query };
   set({ views: [...get().views, v] });
   db.views.put(v);
@@ -848,6 +1022,7 @@ export function deleteView(id: ID) {
 }
 
 export function saveCustomKind(pageId: ID, name: string) {
+  if (!canWrite()) return;
   const p = get().pages[pageId];
   const k: CustomKind = { id: uid(), vaultId: get().vaultId, name, icon: 'Stamp', header: Object.keys(p.header), blocks: structuredClone(p.blocks) };
   set({ customKinds: [...get().customKinds, k] });

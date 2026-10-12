@@ -23,10 +23,14 @@ import { PrintView } from './features/print/PrintView';
 import { PenPalette } from './features/ink/PenPalette';
 import { LockScreen } from './features/settings/LockScreen';
 import { BackupReminder } from './features/export';
-import { X } from 'lucide-react';
+import { ErrorBoundary } from './ui/ErrorBoundary';
+import { takeOver } from './tabs';
+import { X, AlertTriangle, Columns2 } from 'lucide-react';
 
 export function App() {
   const ready = useStore((s) => s.ready);
+  const bootError = useStore((s) => s.bootError);
+  const tab = useStore((s) => s.tab);
   const ui = useStore((s) => s.ui);
   const st = useSettings();
 
@@ -83,6 +87,7 @@ export function App() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  if (bootError) return <BootError kind={bootError.kind} message={bootError.message} />;
   if (!ready) {
     return (
       <div className="boot">
@@ -114,7 +119,7 @@ export function App() {
         <Sidebar />
         {ui.sidebarOpen && <div className="drawer-scrim" onClick={() => setUI({ sidebarOpen: false })} />}
         <main className="main" id="main">
-          <div className="pane">{main}</div>
+          <div className="pane"><ErrorBoundary scope="view" resetKey={JSON.stringify(r)}>{main}</ErrorBoundary></div>
           {split && (
             <div className="pane split-pane">
               <button className="btn icon sm split-close" onClick={() => setUI({ split: null })} aria-label="Close split"><X size={14} /></button>
@@ -141,6 +146,55 @@ export function App() {
       <BackupReminder />
       <Toasts />
       <LockScreen />
+      {tab !== 'writer' && <TabOverlay role={tab} />}
+    </div>
+  );
+}
+
+/** Shown when the database could not be opened at all. */
+function BootError({ kind, message }: { kind: 'version' | 'storage'; message: string }) {
+  return (
+    <div className="crash crash-app" role="alert">
+      <div className="crash-card">
+        <span className="boot-logo" style={{ animation: 'none' }} aria-hidden>U</span>
+        <h1>{kind === 'version' ? 'Update UniNote to open your notes' : 'UniNote could not open its storage'}</h1>
+        <p className="small">{message}</p>
+        {kind === 'storage' && (
+          <p className="small muted">This happens in private windows, when site data is blocked in the browser settings, or when the browser has evicted the app's data. Nothing is sent anywhere; UniNote only needs the browser's own local storage.</p>
+        )}
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn primary" onClick={() => location.reload()}>Try again</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A second tab of the same vault is read-only until it takes over; a tab that handed over asks for a reload. */
+function TabOverlay({ role }: { role: 'reader' | 'yielded' }) {
+  return (
+    <div className="tab-overlay" role="dialog" aria-modal="true" aria-label="Open in another tab">
+      <div className="crash-card">
+        <Columns2 size={28} className="accent-ico" aria-hidden />
+        {role === 'reader' ? (
+          <>
+            <h1>UniNote is already open in another tab</h1>
+            <p className="small">Notes are written by one tab at a time so that nothing is overwritten. You can read here, or make this the tab that writes.</p>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn primary" onClick={() => takeOver()}>Use this tab instead</button>
+              <button className="btn outline" onClick={() => document.querySelector<HTMLElement>('.tab-overlay')?.remove()}>Just read here</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h1>Another tab took over</h1>
+            <p className="small"><AlertTriangle size={14} style={{ verticalAlign: '-2px' }} /> Your edits here were saved before handing over. Reload to continue in this tab.</p>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn primary" onClick={() => location.reload()}>Reload</button>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

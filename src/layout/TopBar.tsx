@@ -1,6 +1,7 @@
 import { PanelLeft, PanelRight, Search, Zap, ArrowLeft, ChevronRight, PenTool, Columns2, X } from 'lucide-react';
 import { useStore, setUI, goBack, navigate, currentPageId } from '../store';
 import { longDate } from '../util/dates';
+import { PhoneStatusButton } from './Chrome';
 
 export function TopBar() {
   const ui = useStore((s) => s.ui);
@@ -54,6 +55,7 @@ export function TopBar() {
         <kbd>Ctrl</kbd><kbd>K</kbd>
       </button>
       <button className="btn icon show-phone" onClick={() => setUI({ searchOpen: true })} aria-label="Search"><Search size={18} /></button>
+      <PhoneStatusButton />
       {ui.route.name === 'page' && (
         <button className="btn icon" aria-pressed={ui.penActive} onClick={() => setUI({ penActive: !ui.penActive })} title="Pen palette (P)" aria-label="Pen palette">
           <PenTool size={17} />

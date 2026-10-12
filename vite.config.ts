@@ -12,7 +12,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 'prompt': the app shows a "new version ready" toast and reloads only after the user agrees (and edits are flushed).
+      registerType: 'prompt',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'UniNote — Universal Engineering Notebook',
@@ -37,7 +38,9 @@ export default defineConfig({
         }
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,woff,ttf,mjs}'],
+        // woff2 is enough for every supported browser; the woff/ttf fallbacks would add ~0.8 MB per install.
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,mjs}'],
+        globIgnores: ['**/node_modules/**'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: 'index.html'
       }

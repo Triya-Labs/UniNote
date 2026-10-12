@@ -5,7 +5,7 @@
 //   → cross-page refs (@Page.name)  →  quantity literals ("12 kN/m", "2 bar(g)")  →  mathjs parse
 //   → flag analysis (gauge/absolute pressure, temperature/ΔT) with AST rewrites  →  evaluate  →  present.
 import { useCallback } from 'react';
-import { math, fmtNum, prettyUnit, normaliseUnitChars, dimSig, type QuantityInfo } from './api';
+import { math, fmtNum, prettyUnit, normaliseUnitChars, dimSig, type QuantityInfo, BLOCKED_FUNCTION_SET } from './api';
 import { useStore, type AppState } from '../store';
 import type { Block, CalcData, ID, Page, PropertyCardData, TableData, UnitSystem, VaultSettings } from '../types';
 
@@ -1309,11 +1309,15 @@ function run(page: Page, s: AppState, o: Opts, deps: Map<ID, PageCalc>): PageCal
     let unknown: string | undefined;
     const seen = new Set<string>();
     const walk = (n: any, parent?: any) => {
+      if (n.type === 'FunctionNode' && n.fn?.type === 'SymbolNode' && BLOCKED_FUNCTION_SET.has(n.fn.name)) {
+        unknown ??= `“${n.fn.name}” is not available in a calculation — lines are evaluated top to bottom, nothing is solved or redefined`;
+      }
       if (n.type === 'SymbolNode') {
         if (parent?.type === 'FunctionNode' && parent.fn === n) return;
         const nm = n.name as string;
         if (lits.has(nm) || refMap.has(nm) || seen.has(nm)) return;
         seen.add(nm);
+        if (BLOCKED_FUNCTION_SET.has(nm) && !names.has(nm)) { unknown ??= `“${nm}” is not available in a calculation`; return; }
         if (names.has(nm)) L.deps.push(nm);
         else if (cards.has(nm)) L.cards.push(nm);
         else if (tables.has(nm)) L.tables.push(nm);

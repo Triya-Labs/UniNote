@@ -78,7 +78,8 @@ export async function exportVault(opts: { silent?: boolean } = {}): Promise<Blob
   const zip = new JSZip();
   const data: VaultArchive = {
     format: VAULT_FORMAT, version: 1, app: 'UniNote', exportedAt: now,
-    vault: { ...v, settings: { ...v.settings, lastBackupAt: now } },
+    // The app-lock PIN never leaves the device (it is a per-device convenience, and a hash is still a secret).
+    vault: { ...v, settings: { ...v.settings, lastBackupAt: now, lockPin: undefined } },
     notebooks, pages, sources, snapshots, revisions, views, kinds,
     files: files.map(({ blob: _b, ...rest }) => ({ ...rest, path: attachmentPath(rest) })),
     meta: { recents: recents?.value, lastPage: lastPage?.value }
@@ -220,7 +221,12 @@ async function restoreVault(data: VaultArchive, zip: JSZip | null, base = '') {
   const fileIdMap = (id: ID) => map.get(id) ?? id;
   const vaultId = map.get(data.vault.id) ?? data.vault.id;
   const names = (await db.vaults.toArray()).filter((x) => x.id !== cur.id || mode === 'new').map((x) => x.name);
-  const v: Vault = { ...remapped.vault, id: mode === 'replace' ? cur.id : vaultId, name: mode === 'new' && names.includes(data.vault.name) ? `${data.vault.name} (restored ${dateStamp()})` : remapped.vault.name };
+  const v: Vault = {
+    ...remapped.vault, id: mode === 'replace' ? cur.id : vaultId,
+    name: mode === 'new' && names.includes(data.vault.name) ? `${data.vault.name} (restored ${dateStamp()})` : remapped.vault.name,
+    // Keep this device's lock (or none): a PIN in an old archive would lock the user out with a value they may not know.
+    settings: { ...remapped.vault.settings, lockPin: mode === 'replace' ? cur.settings.lockPin : undefined }
+  };
   const fileRecs: FileRec[] = fileMetas.filter((f) => blobs.has(f.id)).map(({ path: _p, ...f }) => ({ ...f, id: fileIdMap(f.id), vaultId: v.id, blob: blobs.get(f.id)! }));
   const withVault = <T extends { vaultId: ID }>(xs: T[]) => xs.map((x) => ({ ...x, vaultId: v.id }));
 

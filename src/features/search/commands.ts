@@ -55,7 +55,7 @@ export function getCommands(): Command[] {
     { id: 'library', title: 'Open Library', sub: 'Standards, papers, datasheets', icon: Library, keywords: 'sources references bibliography', run: () => navigate({ name: 'library' }) },
     { id: 'registers', title: 'Registers', sub: 'Assumptions, questions, decisions, warnings, to verify', icon: ClipboardList, keywords: 'assumption decision question warning verify', run: () => navigate({ name: 'register', notebookId: page && !useStore.getState().notebooks[page.notebookId]?.system ? page.notebookId : undefined }) },
     { id: 'actions', title: 'Actions', sub: 'Checklist items with owner or due date', icon: ListTodo, keywords: 'todo tasks due owner', run: () => navigate({ name: 'actions' }) },
-    { id: 'settings', title: 'Settings', icon: Settings, keywords: 'preferences options backup sync', run: () => navigate({ name: 'settings' }) },
+    { id: 'settings', title: 'Settings', icon: Settings, keywords: 'preferences options backup storage', run: () => navigate({ name: 'settings' }) },
     {
       id: 'theme', title: 'Toggle theme', sub: `Now ${THEME_LABEL[st.theme]} → ${THEME_LABEL[THEMES[(THEMES.indexOf(st.theme) + 1) % 3]]}`, icon: Palette, keywords: 'appearance dark light colour',
       run: () => updateSettings({ theme: THEMES[(THEMES.indexOf(st.theme) + 1) % 3] })

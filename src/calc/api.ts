@@ -15,6 +15,29 @@ for (const [name, def] of [
   try { math.createUnit(name, def); } catch { /* exists */ }
 }
 
+/**
+ * Functions a calculation line must never reach. They would mutate the shared math instance (createUnit, import,
+ * config), run arbitrary code (evaluate, parse, compile, parser, chain), or solve/symbolically rewrite — the spec says
+ * a calculation only evaluates top to bottom. The engine refuses any line that names one of these (as a call or a
+ * bare symbol). The subset that mathjs does not use internally is additionally replaced at runtime by a stub that throws.
+ */
+export const BLOCKED_FUNCTIONS = [
+  'createUnit', 'import', 'config', 'evaluate', 'eval', 'parse', 'compile', 'parser', 'chain', 'help', 'typed',
+  'derivative', 'simplify', 'simplifyCore', 'simplifyConstant', 'rationalize', 'resolve', 'symbolicEqual', 'leafCount',
+  'lusolve', 'lsolve', 'usolve', 'lsolveAll', 'usolveAll', 'lup', 'slu', 'qr', 'schur', 'sylvester', 'lyap',
+  'reviver', 'replacer', 'setCartesian', 'setDifference', 'setDistinct', 'setIntersect', 'setIsSubset', 'setMultiplicity',
+  'setPowerset', 'setSize', 'setSymDifference', 'setUnion'
+] as const;
+export const BLOCKED_FUNCTION_SET: ReadonlySet<string> = new Set(BLOCKED_FUNCTIONS);
+
+// Leaf functions (nothing else in mathjs depends on them) — safe to replace with throwing stubs.
+const RUNTIME_STUBS = ['createUnit', 'derivative', 'simplify', 'rationalize', 'symbolicEqual', 'lusolve', 'lsolve', 'usolve', 'lsolveAll', 'usolveAll', 'sylvester', 'lyap'];
+{
+  const blocked: Record<string, unknown> = {};
+  for (const name of RUNTIME_STUBS) blocked[name] = () => { throw new Error(`“${name}” is not available in a calculation`); };
+  try { math.import(blocked, { override: true }); } catch { /* already overridden on hot reload */ }
+}
+
 export interface QuantityInfo {
   name: string;
   display: string; // formatted current value with unit, e.g. "2.91 mm"

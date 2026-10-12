@@ -1,7 +1,8 @@
 // Visit every route + seeded page; collect errors and screenshots.
 import { chromium } from 'playwright';
 const [base, outDir, w = '1440', h = '960'] = process.argv.slice(2);
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
+// CHROMIUM overrides the browser binary (e.g. a preinstalled build); otherwise Playwright's own download is used.
+const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 const page = await browser.newPage({ viewport: { width: +w, height: +h } });
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));

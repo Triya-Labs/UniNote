@@ -155,6 +155,9 @@ Engine bugs found: frozen results are not re-parsed under decimal-comma locale (
 ## 5. Gaps, ranked
 
 ### A. Go-live blockers (must be done before any public URL)
+
+> **Status 2026-10-12: all sixteen items below are implemented on this branch** (see `docs/WP1_CHANGELOG.md`). The table is kept as the record of what was wrong and why it mattered.
+
 | # | Gap | Where | Effort |
 |---|---|---|---|
 | A-1 | **No React error boundary around the main views, no global error handler.** A throwing block renderer (corrupt data, a page restored from a newer build) blanks the whole app, and because the last page is persisted the app reopens on the same crashing page every launch: a permanent white screen with no way to reach Settings → Export. Add a root boundary with "Export backup / Open Journal / Reload" that calls `exportVault()` directly, a crash counter that skips `lastPage` on the next boot, and `error`/`unhandledrejection` listeners that toast. | `App.tsx`, `main.tsx`, `store.ts` | 1.5 d |
@@ -240,7 +243,7 @@ Engine bugs found: frozen results are not re-parsed under decimal-comma locale (
 
 | Package | Content | Duration (1 dev) | Coverage after |
 |---|---|---|---|
-| **WP1 Go-live hardening** | A-1 … A-16, B-1 … B-17, D-2 | 3–4 weeks | 88 % (unchanged, but shippable) |
+| **WP1 Go-live hardening** | A-1 … A-16 ✅ done · B-1 … B-17, D-2 next | 3–4 weeks | 88 % (unchanged, but shippable) |
 | **WP2 Engineers' daily gaps** | C-1 typed properties, C-7 MathML, C-8 keyboard, C-9/C-10/C-11/C-15/C-16, D-7 | 2–3 weeks | ≈ 92 % |
 | **WP3 Getting things out** | C-2 Word, C-3 Excel, C-13 LaTeX page export, C-12 mirrors, D-3, D-6 | 2 weeks | ≈ 95 % |
 | **WP4 Pen and field** | C-4 PDF ink, C-5 tablet margin ink, C-6 share files, C-14 undo, D-1, D-4, D-5, D-8 | 2–3 weeks | ≈ 97 % |
