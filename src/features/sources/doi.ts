@@ -63,7 +63,8 @@ export async function fetchDoi(doiOrText: string, timeoutMs = 12000): Promise<Pa
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     try {
-      const csl = await getJson(`https://doi.org/${encodeURI(doi)}`, 'application/vnd.citationstyles.csl+json', ctl.signal);
+      // Encode each path segment: DOIs may contain '#', '?', '%' and '<>' which encodeURI leaves alone.
+      const csl = await getJson(`https://doi.org/${doi.split('/').map(encodeURIComponent).join('/')}`, 'application/vnd.citationstyles.csl+json', ctl.signal);
       return cslToSource(csl, doi);
     } catch (e) {
       if (navigator.onLine === false) throw new OfflineError();

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { downscaleImage } from '../../util/image';
 import { createPortal } from 'react-dom';
 import {
   Camera, ImagePlus, Mic, Square, Play, PenLine, MapPin, X, Check, Undo2, Trash2, Zap, Loader2, CameraOff, SwitchCamera, GripVertical
@@ -240,7 +241,7 @@ function Card() {
       const blocks: Block[] = [];
       if (photos.length) {
         const ids: string[] = [];
-        for (const p of photos) ids.push(await putFile(p.blob, (p.blob as File).name || 'photo.jpg'));
+        for (const p of photos) { const small = await downscaleImage(p.blob); ids.push(await putFile(small, (small as File).name || (p.blob as File).name || 'photo.jpg')); }
         blocks.push(makeBlock('image', { fileId: ids[0], fileIds: ids, caption: '', annotations: [] }));
       }
       for (const para of textToParas(text)) blocks.push(makeBlock('text', para));

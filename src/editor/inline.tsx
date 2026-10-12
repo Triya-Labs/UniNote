@@ -116,6 +116,7 @@ function PageLink({ title, alias, rs, re }: { title: string; alias?: string; rs:
     <a
       className={'ilink' + (page ? '' : ' missing')}
       data-atom={`${rs}:${re}`}
+      data-page={page?.id}
       href="#"
       title={page ? `Open ${page.title}` : `Create “${title}”`}
       onMouseDown={(e) => e.stopPropagation()}
@@ -150,6 +151,8 @@ function BlockRef({ id, rs, re }: { id: string; rs: number; re: number }) {
       className="bref"
       href="#"
       data-atom={`${rs}:${re}`}
+      data-page={hit.page.id}
+      data-block={id}
       title={`In ${hit.page.title || 'Untitled'}`}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); openPage(hit.page.id, id); }}

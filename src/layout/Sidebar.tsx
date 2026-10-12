@@ -144,6 +144,7 @@ function VaultSwitcher() {
 
 function CalendarStrip() {
   const pages = useStore((s) => s.pages);
+  const vaultId = useStore((s) => s.vaultId);
   const route = useStore((s) => s.ui.route);
   const [end, setEnd] = useState(isoDate());
   const days = Array.from({ length: 7 }, (_, i) => addDays(end, i - 6));
@@ -151,13 +152,13 @@ function CalendarStrip() {
   const active = useMemo(() => {
     const set = new Set<string>();
     for (const p of Object.values(pages)) {
-      if (p.trashed) continue;
+      if (p.trashed || p.vaultId !== vaultId) continue;
       set.add(isoDate(p.createdAt));
       set.add(isoDate(p.updatedAt));
       if (p.journalDate && p.blocks.some((b) => b.data?.text || b.type !== 'text')) set.add(p.journalDate);
     }
     return set;
-  }, [pages]);
+  }, [pages, vaultId]);
   const sel = route.name === 'day' ? route.date : null;
   return (
     <div className="cal-strip" role="group" aria-label="Calendar">

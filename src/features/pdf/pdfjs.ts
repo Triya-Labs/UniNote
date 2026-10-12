@@ -54,9 +54,16 @@ export async function pageTexts(doc: PDFDocumentProxy, onProgress?: (n: number) 
     const page = await doc.getPage(i);
     const tc = await page.getTextContent();
     let s = '';
+    let lastX = -1, lastW = 0;
     for (const it of tc.items as any[]) {
-      if (typeof it.str !== 'string') continue;
+      if (typeof it.str !== 'string' || !it.str) continue;
+      // pdf.js splits a line into runs; add a space between runs unless they touch (same word) or one already has it.
+      const x = Array.isArray(it.transform) ? it.transform[4] : -1;
+      const touching = lastX >= 0 && x >= 0 && Math.abs(x - (lastX + lastW)) < 1.5;
+      if (s && !/\s$/.test(s) && !/^\s/.test(it.str) && !touching) s += ' ';
       s += it.str + (it.hasEOL ? '\n' : '');
+      lastX = x; lastW = typeof it.width === 'number' ? it.width : 0;
+      if (it.hasEOL) lastX = -1;
     }
     out.push(s.replace(/[ \t]+/g, ' '));
     onProgress?.(i);

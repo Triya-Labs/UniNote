@@ -66,3 +66,38 @@ describe('calculation engine', () => {
     expect(lines.find((l) => l.name === 'y')?.display).toBe('0.66667 m');
   });
 });
+
+describe('calculation engine — defect fixes', () => {
+  it('B-1: a frozen result under decimal-comma locale keeps its pinned value downstream', () => {
+    // The result was pinned as "3,5 m" (page locale); the input has since changed to 2.5 m.
+    const b = makeBlock('calc', { source: 'a = 2.5 m\nb = a * 2', frozen: { a: '3,5 m' } });
+    const p = page('p1', 'Sheet', [b]);
+    const s = stateWith([p], ',');
+    const lines = evaluatePage(p, s).blocks.get(b.id)!;
+    const a = lines.find((l) => l.name === 'a')!;
+    const bb = lines.find((l) => l.name === 'b')!;
+    expect(a.frozen).toBe('3,5 m');
+    expect(a.live).toBe('2,5 m');
+    expect(bb.display).toBe('7 m'); // downstream uses the pinned value, as the sheet shows
+    expect(bb.error).toBeUndefined();
+  });
+
+  it('B-2: a °C literal in a product is explained, a symbol is not nagged', () => {
+    const r = calc('m = 2 kg\ncp = 4.18 kJ/(kg*K)\nQ = m * cp * 5 degC\nT = 300 K\nPV = 8.314 J/(mol*K) * T');
+    expect(r.Q.warn).toMatch(/absolute temperature in kelvin/);
+    expect(r.PV.warn).toBeUndefined();
+  });
+
+  it('B-3: warns when a literal unit is also a name defined above', () => {
+    const r = calc('m = 50 kg\nF = 2 m * 3 N');
+    expect(r.F.warn).toMatch(/means the unit/);
+    expect(r.F.display).toBe('6 N·m');
+  });
+
+  it('B-4: converts between Hz/rpm and rad/s treating rad as a number', () => {
+    const r = calc('n = 1450 rpm\nomega = 2*pi*n -> rad/s\nn2 = omega / (2*pi) -> rpm\nf = 50 Hz\nw2 = 2*pi*f -> rad/s');
+    expect(r.omega.display).toBe('152 rad/s');
+    expect(r.n2.display).toBe('1450 rpm');
+    expect(r.w2.display).toBe('314 rad/s');
+  });
+});

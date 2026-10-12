@@ -1,7 +1,7 @@
 // Adding things to the Library: PDFs, DOIs and BibTeX.
 import type { DocType, ID, Source } from '../../types';
 import { useStore, addSource, putFile, toast } from '../../store';
-import { guessPdfMeta } from '../pdf/pdfjs';
+import { guessPdfMeta, ensureFileText } from '../pdf/pdfjs';
 import { fetchDoi, extractDoi, OfflineError } from '../sources/doi';
 import { bibToSource, parseBibtex } from '../sources/bibtex';
 
@@ -39,6 +39,8 @@ export async function addPdfFiles(files: File[]): Promise<ID[]> {
       kind: 'document', docType, title, authors: g.authors, year: g.year, doi: g.doi, fileId,
       identifier: docType === 'standard' ? title.match(/^[A-Z]{2,5}[\s/-][\w.\-: /]+?(?=\s[—–-]\s|$)/)?.[0]?.trim() : undefined
     }));
+    // Make the PDF searchable right away (in the background), not only after it is first opened in the reader.
+    setTimeout(() => ensureFileText(fileId).catch(() => {}), 800);
   }
   return ids;
 }

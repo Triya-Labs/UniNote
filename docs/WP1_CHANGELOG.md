@@ -27,6 +27,27 @@ All sixteen go-live blockers from `GAP_ANALYSIS.md` §5 A are implemented. Each 
 - Headless walk of every seeded page and route, desktop and phone: no console or page errors.
 - Scenario run in headless Chromium: second tab → read-only overlay → take over → first tab yields → second tab becomes writer; PIN hash set, wrong PIN counted and persisted, right PIN unlocks; 300 synthetic snapshots thinned to 32; Empty trash removes the page and its history; sticky toast with dismiss; a corrupt block shows the view fallback while the shell stays; safe boot opens the Journal; phone status icon reads "Storage at risk".
 
-## Still in WP1 (next)
+## Defects B-1 … B-17 and D-2
 
-B-1 … B-17 from the gap analysis (frozen-result locale bug, `°C` in products, unit-shadowed names, rpm → rad/s, Esc loses audio markers, review-file `fileId` remap, lock bypass in `moveBlock`/`insertBlock`, barrel-button erase, calendar strip vault filter, CSV import dropping formula columns, calc effects writing to the store, PDF text spacing and extraction at import, DOI encoding, HTML export link resolution, `nextRev('Z')`, ink undo closure) and D-2 photo downscaling.
+| # | Defect | Fix | Where |
+|---|---|---|---|
+| B-1 | Frozen result under decimal-comma locale: display pinned, value live | The pinned text is normalised to point decimals before re-parsing, so downstream lines use the pinned value the sheet shows. Test added. | `src/calc/engine.ts` |
+| B-2 | `m·cp·5 °C` silently multiplied by 278 K | An amber note on the line: "a °C/°F value in a product is taken as an absolute temperature in kelvin — for a difference write it in K …". Symbols (ideal-gas `R·T`) are not nagged. Warnings are now rendered in the block. | `engine.ts`, `CalcBlock.tsx`, `math.css` |
+| B-3 | `m = 50 kg` then `2 m` is metres with no warning | Note on the line: "“2 m” means the unit m, not the value “m” defined above — write 2*m to multiply". | `engine.ts` |
+| B-4 | `omega = 2*pi*n -> rad/s` refused | Hz/rpm ↔ rad/s (and deg/s) convert treating the radian as a number; the 2π stays the user's. `n2 = omega/(2*pi) -> rpm` round-trips. Test added. | `engine.ts` (`angularAlt`) |
+| B-5 | Audio memo stopped with Esc lost its markers | Markers kept in a ref the stale Esc handler can read. | `src/blocks/media/AudioBlock.tsx` |
+| B-6 | Review-file import kept the author's attachment ids | Files are stored first; sources get the mapped `fileId`; foreign highlight back-links are dropped. "Open PDF" works on the checker's device. | `src/features/export/review.ts` |
+| B-7 | Blocks could be moved, inserted or duplicated above a signature | `moveBlock`, `insertBlock`, `insertBlocks`, `duplicateBlock` honour the signature index and the sealed/locked rules with a toast. Verified headlessly. | `src/store.ts` |
+| B-8 | Pen barrel button drew instead of erasing | Barrel = Pointer Events `button 2` / `buttons & 2` on `pointerType === 'pen'` (eraser tip codes kept). | `src/features/ink/InkSurface.tsx` |
+| B-9 | Calendar strip showed other vaults' activity | Filtered by the current vault. | `src/layout/Sidebar.tsx` |
+| B-10 | Status-strip SI/US switch looked dead on pages with a unit override | Done in the go-live batch: the switch changes the page override when one exists. | `src/layout/Chrome.tsx` |
+| B-11 | CSV import and paste-into-empty dropped formula columns, units and totals | Formula columns are kept (and never overwritten by file values); columns are matched by name; units/totals/options carried. Verified headlessly. | `src/blocks/data/TableBlock.tsx`, `Grid.tsx` |
+| B-12 | Calc effects wrote to the store on render (bumping `updatedAt`, marking "changed" without an edit, writing from read-only tabs) | Only genuine ripples mark a block changed; cached cross-page values and ripple marks use `patchBlock(…, { touch: false })` and are skipped in read-only tabs. | `src/blocks/math/CalcBlock.tsx`, `src/store.ts` |
+| B-13 | PDF text runs concatenated ("ISO5167"); text extracted only on first open | Runs are joined with a space unless they touch on the page; text is extracted in the background right after a PDF is dropped into the Library. | `src/features/pdf/pdfjs.ts`, `src/features/library/import.ts` |
+| B-14 | DOIs containing `#`, `?`, `%` hit the wrong doi.org path | Each path segment is `encodeURIComponent`-encoded. | `src/features/sources/doi.ts` |
+| B-15 | HTML export resolved page links by title (duplicates linked wrongly) | Links carry the resolved page (and block) id; the export uses it and falls back to title only for unresolved links. | `src/editor/inline.tsx`, `src/features/export/html.tsx` |
+| B-16 | `nextRev('Z')` gave `'['` | Spreadsheet-style letters: Z → AA → AB … Test added. | `src/store.ts` |
+| B-17 | Palette undo could reach a deleted surface; stroke history never evicted | `lastSurface` is cleared when its surface unmounts; undo stacks are capped at 40 surfaces per session (least-recently-used evicted). | `InkSurface.tsx`, `penStore.ts` |
+| D-2 | 10–20 MB camera files stored as-is | Photos are downscaled to 2048 px on the long edge before storage (PNG stays PNG, others become JPEG q0.85; undecodable formats such as HEIC on Chrome are stored unchanged). Applied to image blocks, capture photos and sketch backgrounds. Object URLs of deleted files are revoked. Verified: a 4000×3000 JPEG of 475 kB became 2048×1536 at 155 kB. | `src/util/image.ts`, `ImageBlock.tsx`, `CaptureCard.tsx`, `SketchBlock.tsx`, `store.ts` |
+
+WP1 is complete: 16 blockers, 17 defects and photo downscaling. 27 unit tests, typecheck, build and the headless walk (desktop and phone) are green.

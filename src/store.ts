@@ -306,6 +306,7 @@ export async function purgeOrphanFiles(): Promise<number> {
   let bytes = 0;
   for (const f of dead) bytes += f.size;
   if (dead.length) await db.files.bulkDelete(dead.map((f) => f.id));
+  for (const f of dead) revokeFileUrl(f.id);
   refreshStorage();
   return bytes;
 }
@@ -743,7 +744,24 @@ function lockedNotice(pageId: ID) {
   toast(`Rev ${p.rev} is issued and locked.`, { tone: 'warn', action: { label: `Start Rev ${nextRev(p.rev)}`, run: () => startNewRevision(pageId) } });
 }
 
-export const nextRev = (r: string) => String.fromCharCode(r.charCodeAt(0) + 1);
+/** A → B … Z → AA → AB (spreadsheet-style), so a page can be revised more than 26 times. */
+export function nextRev(r: string): string {
+  const s = (r || 'A').toUpperCase().replace(/[^A-Z]/g, '') || 'A';
+  const chars = s.split('');
+  let i = chars.length - 1;
+  while (i >= 0) {
+    if (chars[i] === 'Z') { chars[i] = 'A'; i--; }
+    else { chars[i] = String.fromCharCode(chars[i].charCodeAt(0) + 1); return chars.join(''); }
+  }
+  return 'A' + chars.join('');
+}
+
+/** Index of the last signed signature stamp on the page (everything at or above it is locked), or -1. */
+export function signatureIndex(page: Page): number {
+  let sig = -1;
+  page.blocks.forEach((b, i) => { if (b.type === 'stamp' && b.data.kind === 'signature' && b.data.by) sig = i; });
+  return sig;
+}
 
 export async function setStatus(pageId: ID, state: StatusState, note?: string) {
   const p = get().pages[pageId];
@@ -787,8 +805,7 @@ export function canEditBlock(page: Page, block?: Block | null) {
   if (page.sealed && (!block || block.createdAt <= page.sealed.at)) return false;
   if (block) {
     // A signature stamp locks everything above it (and itself).
-    let sig = -1;
-    page.blocks.forEach((b, i) => { if (b.type === 'stamp' && b.data.kind === 'signature' && b.data.by) sig = i; });
+    const sig = signatureIndex(page);
     if (sig >= 0 && page.blocks.findIndex((b) => b.id === block.id) <= sig) return false;
   }
   return true;
@@ -798,10 +815,10 @@ export function canEditPage(page: Page) {
   return !page.locked && !page.sealed;
 }
 
-function mutateBlocks(pageId: ID, fn: (blocks: Block[]) => Block[]) {
+function mutateBlocks(pageId: ID, fn: (blocks: Block[]) => Block[], opts: { touch?: boolean } = {}) {
   const p = get().pages[pageId];
   if (!p) return;
-  putPage(pageId, { blocks: fn(p.blocks) });
+  putPage(pageId, { blocks: fn(p.blocks) }, opts);
 }
 
 export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, data?: any, opts: { focus?: boolean; before?: boolean } = {}): ID {
@@ -812,9 +829,11 @@ export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, dat
     // Sealed pages accept only appended blocks.
     mutateBlocks(pageId, (bs) => [...bs, b]);
   } else {
+    const i = afterId ? p.blocks.findIndex((x) => x.id === afterId) : -1;
+    const at = afterId == null ? (opts.before ? 0 : p.blocks.length) : i + (opts.before ? 0 : 1);
+    const sig = signatureIndex(p);
+    if (sig >= 0 && (at < 0 ? p.blocks.length : at) <= sig) { toast('Everything above the signature is locked. Add below it.', { tone: 'warn' }); return ''; }
     mutateBlocks(pageId, (bs) => {
-      const i = afterId ? bs.findIndex((x) => x.id === afterId) : -1;
-      const at = afterId == null ? (opts.before ? 0 : bs.length) : i + (opts.before ? 0 : 1);
       const out = bs.slice();
       out.splice(at < 0 ? bs.length : at, 0, b);
       return out;
@@ -827,6 +846,11 @@ export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, dat
 export function insertBlocks(pageId: ID, afterId: ID | null, blocks: Block[]) {
   const p = get().pages[pageId];
   if (p.locked) { lockedNotice(pageId); return; }
+  const sig = signatureIndex(p);
+  if (sig >= 0) {
+    const i = afterId ? p.blocks.findIndex((x) => x.id === afterId) : p.blocks.length - 1;
+    if (i < sig) { toast('Everything above the signature is locked. Add below it.', { tone: 'warn' }); return; }
+  }
   mutateBlocks(pageId, (bs) => {
     const i = afterId ? bs.findIndex((x) => x.id === afterId) : bs.length - 1;
     const out = bs.slice();
@@ -849,12 +873,13 @@ export function updateBlock<T = any>(pageId: ID, blockId: ID, patch: Partial<T> 
 }
 
 /** Update block envelope fields (sources, wide, keepWhole, margin…). */
-export function patchBlock(pageId: ID, blockId: ID, patch: Partial<Block>) {
+/** `touch: false` keeps the page's updatedAt (bookkeeping writes such as cached ref values or ripple marks). */
+export function patchBlock(pageId: ID, blockId: ID, patch: Partial<Block>, opts: { touch?: boolean } = {}) {
   const p = get().pages[pageId];
   const b = p?.blocks.find((x) => x.id === blockId);
   if (!p || !b) return;
   if (!canEditBlock(p, b) && !('margin' in patch && !p.locked)) { lockedNotice(pageId); return; }
-  mutateBlocks(pageId, (bs) => bs.map((x) => (x.id === blockId ? { ...x, ...patch, updatedAt: Date.now() } : x)));
+  mutateBlocks(pageId, (bs) => bs.map((x) => (x.id === blockId ? { ...x, ...patch, updatedAt: opts.touch === false ? x.updatedAt : Date.now() } : x)), opts);
 }
 
 export function replaceBlock(pageId: ID, blockId: ID, type: BlockType, data?: any) {
@@ -885,6 +910,10 @@ export function removeBlock(pageId: ID, blockId: ID, opts: { focusPrev?: boolean
 export function moveBlock(pageId: ID, blockId: ID, toIndex: number) {
   const p = get().pages[pageId];
   if (!canEditPage(p)) { lockedNotice(pageId); return; }
+  const blk = p.blocks.find((x) => x.id === blockId);
+  if (!blk || !canEditBlock(p, blk)) { lockedNotice(pageId); return; }
+  const sig = signatureIndex(p);
+  if (sig >= 0 && Math.max(0, Math.min(p.blocks.length - 1, toIndex)) <= sig) { toast('Everything above the signature is locked. Blocks can only move below it.', { tone: 'warn' }); return; }
   mutateBlocks(pageId, (bs) => {
     const i = bs.findIndex((x) => x.id === blockId);
     if (i < 0) return bs;
@@ -912,7 +941,9 @@ export function transferBlock(fromPageId: ID, blockId: ID, toPageId: ID, copy = 
 }
 
 export function duplicateBlock(pageId: ID, blockId: ID) {
-  const b = get().pages[pageId].blocks.find((x) => x.id === blockId)!;
+  const p = get().pages[pageId];
+  const b = p.blocks.find((x) => x.id === blockId)!;
+  if (!canEditBlock(p, b)) { lockedNotice(pageId); return; }
   const nb = { ...structuredClone(b), id: uid(), createdAt: Date.now(), updatedAt: Date.now() };
   insertBlocks(pageId, blockId, [nb]);
 }
@@ -1004,6 +1035,14 @@ export async function fileUrl(id: ID): Promise<string | null> {
 
 export async function updateFile(id: ID, patch: Partial<FileRec>) {
   await db.files.update(id, patch);
+}
+
+/** Drop a cached object URL (the file was deleted or replaced). */
+export function revokeFileUrl(id: ID) {
+  const u = urlCache.get(id);
+  if (!u) return;
+  try { URL.revokeObjectURL(u); } catch { /* ignore */ }
+  urlCache.delete(id);
 }
 
 // ------------------------------------------------------------------ views & kinds

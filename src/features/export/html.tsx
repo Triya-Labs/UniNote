@@ -229,8 +229,12 @@ async function freeze(host: HTMLElement) {
     if (/^(https?:|mailto:)/.test(href)) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); return; }
     if (href.startsWith('#p-') || href.startsWith('#b-')) return;
     let target: string | undefined;
-    if (a.classList.contains('ilink')) target = titles.get((a.getAttribute('title') ?? '').replace(/^Open\s+/, '').trim().toLowerCase()) ?? titles.get((a.textContent ?? '').trim().toLowerCase());
-    if (a.classList.contains('bref')) target = titles.get((a.getAttribute('title') ?? '').replace(/^In\s+/, '').trim().toLowerCase());
+    // Prefer the page id the editor resolved (duplicate or renamed titles would otherwise link to the wrong page).
+    const pid = (a as HTMLElement).dataset.page;
+    const bid = (a as HTMLElement).dataset.block;
+    if (pid && host.querySelector('#p-' + CSS.escape(pid))) target = bid && host.querySelector('#b-' + CSS.escape(bid)) ? 'b-' + bid : 'p-' + pid;
+    else if (a.classList.contains('ilink')) target = titles.get((a.getAttribute('title') ?? '').replace(/^Open\s+/, '').trim().toLowerCase()) ?? titles.get((a.textContent ?? '').trim().toLowerCase());
+    else if (a.classList.contains('bref')) target = titles.get((a.getAttribute('title') ?? '').replace(/^In\s+/, '').trim().toLowerCase());
     if (target) { a.setAttribute('href', '#' + target); a.removeAttribute('data-atom'); return; }
     const span = document.createElement('span');
     span.className = a.className + (a.classList.contains('ilink') ? ' ux-offlink' : '');

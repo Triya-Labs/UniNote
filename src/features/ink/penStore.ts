@@ -139,4 +139,4 @@ if (typeof window !== 'undefined') {
 export const palmBlocked = () => penDown > 0 || Date.now() - lastPenUp < 350;
 
 /** The ink surface the user drew on last (the palette's undo button acts on it). */
-export const lastSurface: { current: { undo: () => void; redo: () => void } | null } = { current: null };
+export const lastSurface: { current: { undo: () => void; redo: () => void; key?: string } | null } = { current: null };

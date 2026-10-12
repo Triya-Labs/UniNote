@@ -87,7 +87,9 @@ function Recorder({ onDone }: { onDone: (patch: Partial<AudioData>) => void }) {
       setErr(micErrorMessage(e));
     } finally { setBusy(false); }
   };
-  const mark = () => { if (recRef.current) setMarks((m) => [...m, recRef.current!.mark()]); };
+  // Markers live in a ref too: the Esc handler below captures `stop` from an earlier render.
+  const marksRef = useRef<number[]>([]);
+  const mark = () => { if (recRef.current) { const t = recRef.current.mark(); marksRef.current = [...marksRef.current, t]; setMarks(marksRef.current); } };
   const stop = async () => {
     const r = recRef.current;
     if (!r) return;
@@ -98,7 +100,8 @@ function Recorder({ onDone }: { onDone: (patch: Partial<AudioData>) => void }) {
       setRec(null);
       const ext = res.blob.type.includes('mp4') ? 'm4a' : res.blob.type.includes('ogg') ? 'ogg' : 'webm';
       const fileId = await putFile(res.blob, `voice-memo-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`);
-      onDone({ fileId, duration: res.duration, peaks: res.peaks, markers: marks.map((m, i) => ({ t: m, label: `Mark ${i + 1}` })), recordedAt: Date.now() });
+      onDone({ fileId, duration: res.duration, peaks: res.peaks, markers: marksRef.current.map((m, i) => ({ t: m, label: `Mark ${i + 1}` })), recordedAt: Date.now() });
+      marksRef.current = [];
     } catch (e: any) {
       setErr('Recording failed: ' + (e?.message ?? e));
     } finally { setBusy(false); }

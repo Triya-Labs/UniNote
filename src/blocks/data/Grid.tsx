@@ -431,19 +431,26 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, edit
         const vals = data.map((r) => r[j] ?? '');
         const type = inferType(vals, dec);
         const h = hasHeader ? parseHeader(first[j] ?? '') : null;
-        const keepType = old && !hasHeader && (old.type === 'text' || old.type === type || (old.type === 'choice' && type === 'text'));
+        const byName = h ? d.columns.find((c) => c.name === h.name) : undefined;
+        const src = byName ?? old;
+        const keepType = src && (src.type === 'formula' || (!hasHeader && (src.type === 'text' || src.type === type || (src.type === 'choice' && type === 'text'))) || (byName && byName.type === type));
         columns.push({
-          id: old?.id ?? uid(),
-          name: h?.name || old?.name || `Column ${j + 1}`,
-          type: keepType ? old!.type : type,
-          unit: h?.unit ?? (old && keepType ? old.unit : undefined),
-          width: old?.width,
-          options: old?.options
+          id: src?.id ?? uid(),
+          name: h?.name || src?.name || `Column ${j + 1}`,
+          type: keepType ? src!.type : type,
+          unit: h?.unit ?? (src && keepType ? src.unit : undefined),
+          width: src?.width,
+          options: src?.options,
+          formula: src?.type === 'formula' ? src.formula : undefined,
+          total: src?.total
         });
       }
+      // Formula columns the paste does not cover stay (they are derived from the others).
+      for (const c of d.columns) if (c.type === 'formula' && !columns.some((x) => x.id === c.id)) columns.push({ ...c });
       const newRows = data.map((r) => {
         const cells: Record<ID, string> = {};
         columns.forEach((col, j) => {
+          if (col.type === 'formula') return;
           const v = (r[j] ?? '').trim();
           if (!v) return;
           cells[col.id] = col.type === 'number' ? (parseNumber(v, dec) ?? v) : col.type === 'time' ? normTime(v) : col.type === 'date' ? normDate(v) : v;

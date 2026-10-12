@@ -90,12 +90,17 @@ export function importCSV(text: string, prev: TableData): Partial<TableData> | n
   for (let j = 0; j < width; j++) {
     const h = hasHeader ? parseHeader(first[j] ?? '') : { name: `Column ${j + 1}` };
     const old = prev.columns.find((c) => c.name === h.name) ?? (hasHeader ? undefined : prev.columns[j]);
-    const type = inferType(body.map((r) => r[j] ?? ''), dec);
-    columns.push({ id: old?.id ?? uid(), name: h.name, type: old?.type === 'choice' && type === 'text' ? 'choice' : type, unit: h.unit ?? (old?.type === type ? old?.unit : undefined), width: old?.width, options: old?.options });
+    const inferred = inferType(body.map((r) => r[j] ?? ''), dec);
+    // A column that was a formula stays a formula (its values are computed, the file's numbers are ignored).
+    const type = old?.type === 'formula' ? 'formula' : old?.type === 'choice' && inferred === 'text' ? 'choice' : inferred;
+    columns.push({ id: old?.id ?? uid(), name: h.name, type, unit: h.unit ?? (old?.type === type || old?.type === 'formula' ? old?.unit : undefined), width: old?.width, options: old?.options, formula: old?.formula, total: old?.total });
   }
+  // Formula columns the file does not mention are kept (they are derived from the others).
+  for (const c of prev.columns) if (c.type === 'formula' && !columns.some((x) => x.id === c.id || x.name === c.name)) columns.push({ ...c });
   const rows = body.map((r) => {
     const cells: Record<ID, string> = {};
     columns.forEach((c, j) => {
+      if (c.type === 'formula') return;
       const v = (r[j] ?? '').trim();
       if (v) cells[c.id] = c.type === 'number' ? parseNumber(v, dec) ?? v : c.type === 'time' ? normTime(v) : c.type === 'date' ? normDate(v) : v;
     });

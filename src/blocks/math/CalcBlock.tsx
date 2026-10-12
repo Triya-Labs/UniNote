@@ -101,9 +101,12 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
     // Dots mark the ripple: results that changed although their own line was not edited.
     const ripple = changed.filter((k) => pr.get(k) === raw.get(k));
     if (ripple.length) setDots((s) => new Set([...s, ...ripple]));
+    // Only a ripple (a result moved although this block was not edited) needs a store write here; the user's own edits
+    // are marked by updateBlock. Bookkeeping must not touch updatedAt or run in a read-only tab.
+    if (!ripple.length || !editable || useStore.getState().tab !== 'writer') return;
     const pg = useStore.getState().pages[page.id];
     const blk = pg?.blocks.find((b) => b.id === block.id);
-    if (editable && pg && pg.statusLog.length > 0 && blk && !blk.changed) patchBlock(page.id, block.id, { changed: true });
+    if (pg && pg.statusLog.length > 0 && blk && !blk.changed) patchBlock(page.id, block.id, { changed: true }, { touch: false });
   }, [lines]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const wasChanged = useRef(block.changed);
@@ -129,9 +132,9 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
     for (const l of lines) for (const r of l.refs) {
       if (r.pageId && r.display && !r.error && !d.refs?.[r.key]) missing[r.key] = { pageId: r.pageId, value: r.display, si: r.si };
     }
-    if (Object.keys(missing).length) {
+    if (Object.keys(missing).length && useStore.getState().tab === 'writer') {
       const blk = useStore.getState().pages[page.id]?.blocks.find((b) => b.id === block.id);
-      if (blk) patchBlock(page.id, block.id, { data: { ...blk.data, refs: { ...(blk.data.refs ?? {}), ...missing } } });
+      if (blk) patchBlock(page.id, block.id, { data: { ...blk.data, refs: { ...(blk.data.refs ?? {}), ...missing } } }, { touch: false });
     }
   }, [lines]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -340,6 +343,7 @@ function Extras({ l, onAcceptRef }: { l: CalcLine; onAcceptRef: (r: RefUse) => v
   }
   if (l.redefines) items.push(<span key="rd" className="chip amber" title="This name was already defined above; from here on the new value is used"><Info size={11} /> redefines {l.name}</span>);
   if (l.tag) items.push(<span key="tg" className="chip violet cx-tag" title="Temperature difference">{l.tag}</span>);
+  if (l.warn && !l.error) items.push(<span key="wn" className="cx-warn" title={l.warn}><Info size={11} /> <span>{l.warn}</span></span>);
   if (l.comment) items.push(<span key="cm" className="cx-trail">{l.comment}</span>);
   return items.length ? <span className="cx-extras">{items}</span> : null;
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { downscaleImage } from '../../util/image';
 import { createPortal } from 'react-dom';
 import {
   Upload, Camera, ClipboardPaste, PenLine, Ruler, RulerDimensionLine, Check, MoreHorizontal, ImagePlus, Replace,
@@ -90,7 +91,7 @@ export function ImageBlock({ block, page, editable, update, focus, clearFocus, c
     const arr = Array.from(list ?? []).filter((f) => f.type.startsWith('image/'));
     if (!arr.length) { if (list && Array.from(list).length) toast('That is not an image', { tone: 'warn' }); return; }
     const ids: ID[] = [];
-    for (const f of arr) ids.push(await putFile(f, f.name || 'photo.jpg'));
+    for (const f of arr) { const small = await downscaleImage(f); ids.push(await putFile(small, (small as File).name || f.name || 'photo.jpg')); }
     const asp: Record<string, number> = {};
     await Promise.all(arr.map((f, i) => measureAspect(f).then((a) => { if (a) asp[ids[i]] = a; })));
     if (replace && cur) {
