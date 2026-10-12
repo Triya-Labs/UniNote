@@ -1,0 +1,122 @@
+/* Shared styles for non-page views (Scratch, Registers, Actions, Day, Settings). Feature-specific CSS lives beside each feature. */
+
+.vw-ico {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.vw-ico.violet {
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+.vw-ico.green {
+  background: var(--green-soft);
+  color: var(--green);
+}
+.vw-ico.amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.vw-ico.teal {
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+.vw-h1-sub {
+  font-weight: 500;
+  color: var(--ink-3);
+  font-size: 0.75em;
+}
+.vw-lede {
+  margin: 6px 0 0;
+  max-width: 680px;
+  line-height: 1.5;
+}
+.vw-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.vw-select {
+  width: auto;
+  max-width: 260px;
+}
+.vw-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.vw-tabs {
+  padding: 0;
+  margin-bottom: 18px;
+}
+.vw-tabs .tab {
+  height: 40px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.vw-tabs .tab .badge {
+  height: 18px;
+  min-width: 18px;
+}
+.vw-tabs .tab[aria-selected='true'] .badge {
+  background: var(--accent-soft-2);
+  color: var(--accent);
+}
+.vw-group-h {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 22px 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.vw-group-h:first-child {
+  margin-top: 4px;
+}
+.vw-group-h .btn {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.vw-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 56px 16px;
+  color: var(--ink-2);
+  animation: fade-in var(--dur-slow) var(--ease);
+}
+.vw-empty > svg {
+  color: var(--ink-4);
+  margin-bottom: 6px;
+}
+.vw-empty .small {
+  max-width: 440px;
+}
+
+@media (max-width: 700px) {
+  .vw-ico {
+    width: 38px;
+    height: 38px;
+  }
+  .vw-select {
+    flex: 1;
+    max-width: none;
+  }
+}
