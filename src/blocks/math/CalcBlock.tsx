@@ -12,7 +12,7 @@ import { pickSource } from '../../features/sources/SourcePicker';
 import { useStore, putPage, patchBlock, insertBlock, removeBlock, moveBlockBy, toast, openPage, settings } from '../../store';
 import { focusBlock } from '../../editor/focus';
 import {
-  usePageEval, tokenizeLine, unitOptions, isUnit, type CalcLine, type PageCalc, type RefUse, vaultPagesOf
+  usePageEval, tokenizeLine, unitOptions, isUnit, nameText, type CalcLine, type PageCalc, type RefUse, vaultPagesOf
 } from '../../calc/engine';
 import { prettyUnit } from '../../calc/api';
 import { onCalcLineFlash } from '../../calc/events';
@@ -31,6 +31,17 @@ function UnitText({ u }: { u?: string }) {
 }
 
 const normTyped = (s: string) => prettyUnit(s.replace(/\s+/g, ' ').trim()).replace(/[\s·]/g, '');
+const OP_WORDS: Record<string, string> = { '<': 'less than', '<=': 'at most', '>': 'greater than', '>=': 'at least', '==': 'equal to', '=': 'equal to', '!=': 'not equal to', '≤': 'at most', '≥': 'at least', '≠': 'not equal to' };
+/** Plain words for a calc row, read by screen readers: "F_y equals 2.91 mm", "delta less than limit: OK". */
+function rowLabel(l: CalcLine): string {
+  const name = l.name ? nameText(l.name) : '';
+  const head = name || l.body || l.raw;
+  if (l.error) return `${head}: error, ${l.error}`;
+  if (l.blockedBy) return `${head}: depends on an error in ${nameText(l.blockedBy)}`;
+  if (l.kind === 'check' && l.check) return `${name ? name + ': ' : 'check: '}${l.check.lhs} ${OP_WORDS[l.check.op] ?? l.check.op} ${l.check.rhs}: ${l.check.ok ? 'OK' : 'NOT OK'}`;
+  const val = l.display ?? '';
+  return `${head} equals ${val}${l.frozen != null ? ' (frozen)' : ''}${l.comment ? ', ' + l.comment : ''}`;
+}
 const lineKey = (l: CalcLine) => l.name ?? `${l.kind}:${(l.body ?? '').replace(/\s+/g, '')}`;
 /** What counts as a changed result: the value itself (not its display unit or precision), errors, check outcome. */
 const resultSig = (l: CalcLine) =>
@@ -85,7 +96,7 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
   const prev = useRef<Map<string, string> | null>(null);
   const prevRaw = useRef<Map<string, string>>(new Map());
   const [flash, setFlash] = useState<Record<string, number>>({});
-  const [dots, setDots] = useState<Set<string>>(() => new Set());
+  const [dots, setDots] = useState<Set<string>>(() => new Set(Object.keys(d.ripple ?? {})));
   useEffect(() => {
     const cur = new Map<string, string>();
     const raw = new Map<string, string>();
@@ -98,15 +109,17 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
     const changed = [...cur].filter(([k, v]) => p.has(k) && p.get(k) !== v).map(([k]) => k);
     if (!changed.length) return;
     setFlash((f) => { const n = { ...f }; for (const k of changed) n[k] = (n[k] ?? 0) + 1; return n; });
-    // Dots mark the ripple: results that changed although their own line was not edited.
+    // Dots mark the ripple: results that changed although their own line was not edited. They persist in the block
+    // (CalcData.ripple) until the page is issued, so navigating away does not lose them (spec §6.1).
     const ripple = changed.filter((k) => pr.get(k) === raw.get(k));
     if (ripple.length) setDots((s) => new Set([...s, ...ripple]));
-    // Only a ripple (a result moved although this block was not edited) needs a store write here; the user's own edits
-    // are marked by updateBlock. Bookkeeping must not touch updatedAt or run in a read-only tab.
     if (!ripple.length || !editable || useStore.getState().tab !== 'writer') return;
     const pg = useStore.getState().pages[page.id];
     const blk = pg?.blocks.find((b) => b.id === block.id);
-    if (pg && pg.statusLog.length > 0 && blk && !blk.changed) patchBlock(page.id, block.id, { changed: true }, { touch: false });
+    if (!pg || !blk) return;
+    const rip = { ...(blk.data.ripple ?? {}) };
+    ripple.forEach((k) => { rip[k] = true; });
+    patchBlock(page.id, block.id, { data: { ...blk.data, ripple: rip }, ...(pg.statusLog.length > 0 && !blk.changed ? { changed: true } : {}) }, { touch: false });
   }, [lines]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const wasChanged = useRef(block.changed);
@@ -114,6 +127,8 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
     if (wasChanged.current && !block.changed) setDots(new Set());
     wasChanged.current = block.changed;
   }, [block.changed]);
+  // Issuing the page clears CalcData.ripple (store.setStatus); mirror that here.
+  useEffect(() => { if (!d.ripple) setDots((s) => (s.size ? new Set() : s)); }, [d.ripple]);
 
   // ---------------------------------------------------------------- highlight a line on request
   const [hl, setHl] = useState<string | null>(null);
@@ -276,7 +291,7 @@ const CalcRow = memo(function CalcRow({ l, data, working, editable, isStatic, ca
 
   return (
     <>
-      <div className={cls} onClick={(e) => { if (!(e.target as HTMLElement).closest('button,a')) onEdit(); }} role="row">
+      <div className={cls} onClick={(e) => { if (!(e.target as HTMLElement).closest('button,a')) onEdit(); }} role="row" aria-label={rowLabel(l)}>
         {l.kind === 'check' ? (
           <div className="cx-checkexpr" role="cell">
             {l.name && <><TeX tex={l.lhsTex!} /><span className="cx-eqs">=</span></>}

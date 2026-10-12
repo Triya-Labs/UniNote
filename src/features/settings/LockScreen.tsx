@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Delete, Lock } from 'lucide-react';
 import { useStore, setUI, settings, useSettings } from '../../store';
 import { verifyPin, readLockout, writeLockout, PIN_LEN_KEY } from './pin';
+import { useFocusTrap } from '../../ui/focusTrap';
 import './settings.css';
 
 export const LOCK_AFTER_KEY = 'uninote.lock.after';
@@ -70,7 +71,8 @@ function Pad({ stored }: { stored: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const vault = useStore((s) => s.vaults.find((x) => x.id === s.vaultId)?.name ?? 'UniNote');
 
-  useEffect(() => { ref.current?.focus(); }, []);
+  // Focus lands on the pad itself (digits typed anywhere on it count); Tab cycles the keys; focus returns after unlocking.
+  useFocusTrap(ref, true, { initial: '.lock' });
   useEffect(() => {
     if (!wait) return;
     const t = setInterval(() => setWait((w) => Math.max(0, w - 1)), 1000);

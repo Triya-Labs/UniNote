@@ -31,7 +31,8 @@ export async function startRecording(): Promise<Recording> {
 
 async function startFallback(): Promise<Recording> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((m) => (window as any).MediaRecorder?.isTypeSupported?.(m)) ?? '';
+  // AAC in MP4 first (plays everywhere, Safari included), then Opus/WebM, then whatever the browser gives.
+  const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find((m) => (window as any).MediaRecorder?.isTypeSupported?.(m)) ?? '';
   const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };

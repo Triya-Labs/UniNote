@@ -191,7 +191,18 @@ export function SectionBlock({ block, page, editable, update, focus, clearFocus 
       />
       {hidden > 0 && <span className="chip">{hidden} hidden</span>}
       <span className="section-rule" />
-      {d.newSheet && <span className="chip" title="Starts a new printed sheet"><FileStack size={11} /> new sheet</span>}
+      {(editable || d.newSheet) && (
+        <button
+          type="button"
+          className={'chip section-sheet' + (d.newSheet ? ' on' : ' hollow')}
+          disabled={!editable}
+          aria-pressed={!!d.newSheet}
+          title={d.newSheet ? 'This section starts a new printed sheet — click to clear' : 'Start a new printed sheet at this section'}
+          onClick={() => update({ newSheet: !d.newSheet })}
+        >
+          <FileStack size={11} /> {d.newSheet ? 'new sheet' : 'sheet'}
+        </button>
+      )}
     </div>
   );
 }

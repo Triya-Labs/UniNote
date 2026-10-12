@@ -120,3 +120,50 @@
     max-width: none;
   }
 }
+
+/* ---------------------------------------------------------------- notebook properties */
+.nb-props {
+  margin: 0 0 18px;
+  padding: 0;
+  overflow: hidden;
+}
+.nb-props-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.nb-props-head .xs {
+  margin-left: auto;
+  text-align: right;
+}
+.nb-props-body {
+  padding: 4px 14px 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nb-prop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.nb-prop-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.nb-prop-add .input { flex: 1 1 180px; }
+.nb-prop-add .select { flex: 0 0 auto; }
+.day-seal-btn { margin-top: 10px; }
+.day-seal { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; }

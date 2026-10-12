@@ -7,10 +7,12 @@ import {
 } from 'react';
 import {
   Plus, ArrowLeft, ArrowRight, ArrowUpNarrowWide, ArrowDownWideNarrow, Trash2, SquareFunction, ArrowUp, ArrowDown,
-  Copy, Type, Hash, Calendar, Clock, List, AlertTriangle
-} from 'lucide-react';
+  Copy, Type, Hash, Calendar, Clock, List, AlertTriangle, BookMarked } from 'lucide-react';
 import type { ColumnType, ID, TableColumn, TableData } from '../../types';
 import { useSettings, toast } from '../../store';
+import { pickSource } from '../../features/sources/SourcePicker';
+import { SourceChip } from '../../features/sources/SourceChip';
+import type { SourceRef } from '../../types';
 import { Menu, Popover, type MenuEntry } from '../../ui/Popover';
 import { uid } from '../../util/id';
 import { math, normaliseUnits, parseQuantity, prettyUnit, fmtNum } from '../../calc/api';
@@ -720,6 +722,11 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, edit
                       }}
                       title={out.error ?? (out.invalid ? `Not a valid ${col.type}` : undefined)}
                     >
+                      {!editing && data.cellSources?.[rows[r].id]?.[col.id]?.length ? (
+                        <span className="dg-src" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+                          {data.cellSources[rows[r].id][col.id].map((ref: SourceRef, k: number) => <SourceChip key={k} sourceId={ref.sourceId} locator={ref.locator} />)}
+                        </span>
+                      ) : null}
                       {editing ? (
                         <CellEditor
                           key={edit.token}
@@ -833,6 +840,28 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, edit
             { label: 'Insert row below', icon: ArrowDown, onSelect: () => addRow(rowMenu.r + 1) },
             { label: 'Duplicate row', icon: Copy, onSelect: () => addRow(rowMenu.r + 1, { ...rows[rowMenu.r].cells }) },
             '-',
+            // "Says who?" for one value (spec §6.2: a source chip follows any table cell).
+            ...((): MenuEntry[] => {
+              const cell = sel && sel.r === rowMenu.r ? sel : null;
+              const colId = cell ? cols[cell.c]?.id : undefined;
+              const rowId = rows[rowMenu.r]?.id;
+              const has = !!(colId && rowId && data.cellSources?.[rowId]?.[colId]?.length);
+              return [
+                {
+                  label: cell ? `Source for “${cols[cell.c]?.name}” in this row…` : 'Source for a cell… (select a cell first)', icon: BookMarked, disabled: !cell,
+                  onSelect: async () => {
+                    if (!cell || !colId || !rowId) return;
+                    const r = await pickSource(rowMenu.el);
+                    if (r) update((d) => ({ cellSources: { ...(d.cellSources ?? {}), [rowId]: { ...(d.cellSources?.[rowId] ?? {}), [colId]: [r] } } }));
+                  }
+                },
+                ...(has ? [{
+                  label: 'Remove cell source', icon: Trash2,
+                  onSelect: () => update((d) => { const cs = { ...(d.cellSources ?? {}) }; const row = { ...(cs[rowId!] ?? {}) }; delete row[colId!]; if (Object.keys(row).length) cs[rowId!] = row; else delete cs[rowId!]; return { cellSources: cs }; })
+                } as MenuEntry] : []),
+                '-' as MenuEntry
+              ];
+            })(),
             {
               label: 'Delete row', icon: Trash2, danger: true, onSelect: () => {
                 const id = rows[rowMenu.r].id;

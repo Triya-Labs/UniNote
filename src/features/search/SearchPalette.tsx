@@ -13,6 +13,7 @@ import { kindIcon, kindName } from '../../kinds';
 import { BlockList } from '../../editor/BlockList';
 import { ask } from '../../ui/Dialogs';
 import { isoDate, shortDate } from '../../util/dates';
+import { useFocusTrap } from '../../ui/focusTrap';
 import type { ID, Page } from '../../types';
 import './search.css';
 
@@ -68,6 +69,8 @@ function Palette() {
   const [files, setFiles] = useState<Map<ID, { name: string; text?: string }> | undefined>();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const mouse = useRef({ x: -1, y: -1 });
   const data = useStore(useShallow((s) => ({ vaultId: s.vaultId, pages: s.pages, notebooks: s.notebooks, sources: s.sources, customKinds: s.customKinds, vaults: s.vaults })));
   const decimal = data.vaults.find((v) => v.id === data.vaultId)?.settings.decimal ?? '.';
   const views = useStore((s) => s.views);
@@ -77,6 +80,8 @@ function Palette() {
   // Consume the prefill so the store field acts as a one-shot signal.
   useEffect(() => { if (prefill) setUI({ searchQuery: '' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { const el = inputRef.current; if (el) { el.focus(); el.select(); } }, []);
+  // Tab stays inside the palette; focus returns to where it was when the palette closes.
+  useFocusTrap(rootRef, true, { initial: '.sp-input' });
 
   // Index the vault in idle time while the user starts typing.
   useEffect(() => warmIndex(data, decimal), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -179,7 +184,12 @@ function Palette() {
         aria-selected={i === sel}
         data-sel={i === sel}
         className={'sp-item sp-' + it.kind + (i === sel ? ' sel' : '')}
-        onMouseMove={() => { if (sel !== i) setSel(i); }}
+        onMouseMove={(e) => {
+          // Only a real mouse move changes the selection; the list scrolling under a still pointer must not.
+          if (e.clientX === mouse.current.x && e.clientY === mouse.current.y) return;
+          mouse.current = { x: e.clientX, y: e.clientY };
+          if (sel !== i) setSel(i);
+        }}
         onClick={(e) => activate(it, e.ctrlKey || e.metaKey)}
       >
         {node}
@@ -213,7 +223,7 @@ function Palette() {
 
   return createPortal(
     <div className="sp-scrim" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div className={'sp' + (wide ? ' sp-wide' : '')} role="dialog" aria-modal="true" aria-label="Search and commands">
+      <div ref={rootRef} className={'sp' + (wide ? ' sp-wide' : '')} role="dialog" aria-modal="true" aria-label="Search and commands">
         <div className="sp-bar">
           <Search size={18} className="sp-bar-ico" />
           <input

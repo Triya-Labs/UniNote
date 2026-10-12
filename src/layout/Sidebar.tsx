@@ -190,9 +190,17 @@ function NotebookNode({ nb, curId }: { nb: Notebook; curId: ID | null }) {
   const [at, setAt] = useState<HTMLElement | null>(null);
   const [over, setOver] = useState(false);
   const pages = useStore(useShallow((s) => pageChildren(null, nb.id, s)));
-  const toggle = () => {
-    setOpen(!open);
-    try { localStorage.setItem('nb-open:' + nb.id, open ? '0' : '1'); } catch { /* ignore */ }
+  const toggle = (to = !open) => {
+    if (to === open) return;
+    setOpen(to);
+    try { localStorage.setItem('nb-open:' + nb.id, to ? '1' : '0'); } catch { /* ignore */ }
+  };
+  const openOverview = () => navigate({ name: 'notebook', notebookId: nb.id });
+  // Keyboard on the row: Enter opens the overview (the button's click), Space expands/collapses, ←/→ collapse/expand.
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === ' ') { e.preventDefault(); toggle(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); toggle(true); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); toggle(false); }
   };
   const items: MenuEntry[] = [
     { label: 'New page', icon: FilePlus2, onSelect: () => setUI({ newPageOpen: { notebookId: nb.id } }) },
@@ -223,10 +231,16 @@ function NotebookNode({ nb, curId }: { nb: Notebook; curId: ID | null }) {
           if (id) movePage(id, nb.id, null);
         }}
       >
-        <button className="nb-toggle" onClick={toggle} aria-label={open ? 'Collapse' : 'Expand'} aria-expanded={open}>
+        <button className="nb-toggle" onClick={() => toggle()} aria-label={(open ? 'Collapse ' : 'Expand ') + nb.title} aria-expanded={open}>
           <ChevronRight size={13} className={'chev' + (open ? ' open' : '')} />
         </button>
-        <button className="nb-title grow" onClick={toggle} onDoubleClick={() => navigate({ name: 'notebook', notebookId: nb.id })}>
+        <button
+          className="nb-title grow"
+          onClick={openOverview}
+          onKeyDown={onKey}
+          aria-expanded={open}
+          title="Open the notebook overview · chevron or Space: expand / collapse"
+        >
           <span className="nb-icon">{nb.icon}</span> <span className="ellipsis">{nb.title}</span>
         </button>
         <button className="sb-act" aria-label="Notebook menu" onClick={(e) => setAt(e.currentTarget)}><MoreHorizontal size={14} /></button>
@@ -282,7 +296,17 @@ function PageRow({ page, depth, active, flat, curId }: { page: Page; depth: numb
         {!flat && kids.length > 0 ? (
           <button className="nb-toggle" onClick={() => setOpen(!open)} aria-label={open ? 'Collapse' : 'Expand'}><ChevronRight size={12} className={'chev' + (open ? ' open' : '')} /></button>
         ) : <span className="nb-toggle-sp" />}
-        <button className="page-link grow" onClick={() => navigate({ name: 'page', pageId: page.id })}>
+        <button
+          className="page-link grow"
+          onClick={() => navigate({ name: 'page', pageId: page.id })}
+          aria-current={active ? 'page' : undefined}
+          aria-expanded={!flat && kids.length > 0 ? open : undefined}
+          onKeyDown={(e) => {
+            if (flat || !kids.length) return;
+            if (e.key === 'ArrowRight') { e.preventDefault(); setOpen(true); }
+            else if (e.key === 'ArrowLeft') { e.preventDefault(); setOpen(false); }
+          }}
+        >
           <Icon size={14} className="pr-icon" />
           <span className="ellipsis">{page.title || 'Untitled'}</span>
         </button>

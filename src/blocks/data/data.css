@@ -1497,3 +1497,16 @@ tr.sel-row .dg-rn-btn {
 .ch.empty {
   border: 1.5px dashed var(--line-2);
 }
+
+/* per-cell source chips */
+.dg-src {
+  display: inline-flex;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.dg-src .src-chip {
+  font-size: 9px;
+  height: 15px;
+  padding: 0 4px;
+  max-width: 90px;
+}

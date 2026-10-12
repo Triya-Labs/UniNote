@@ -342,7 +342,7 @@ async function pageFromParsed(parsed: ParsedMd, notebookId: ID, fallbackTitle: s
     }
   }
   const kind = KINDS.find((k) => k.name === parsed.kind || k.id === parsed.kind)?.id;
-  const id = createPage({ notebookId, title: parsed.title ?? fallbackTitle, blocks, header: parsed.header, ...(kind ? { kind } : {}) });
+  const id = createPage({ notebookId, title: parsed.title ?? fallbackTitle, blocks, header: parsed.header, props: parsed.props, ...(kind ? { kind } : {}) });
   if (parsed.tags.length) putPage(id, { tags: parsed.tags.map((t) => t.toLowerCase()) }, { touch: false });
   return id;
 }

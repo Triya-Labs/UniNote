@@ -91,12 +91,13 @@ export function extractTags(src: string): string[] {
 }
 
 const mathCache = new Map<string, string>();
+/** KaTeX HTML plus a visually hidden MathML copy, which screen readers announce. */
 export function renderMath(tex: string, display = false): string {
   const k = (display ? 'D' : 'I') + tex;
   let h = mathCache.get(k);
   if (h == null) {
     try {
-      h = katex.renderToString(tex, { throwOnError: false, displayMode: display, strict: 'ignore', output: 'html' });
+      h = katex.renderToString(tex, { throwOnError: false, displayMode: display, strict: 'ignore', output: 'htmlAndMathml' });
     } catch {
       h = `<span class="math-err">${tex}</span>`;
     }

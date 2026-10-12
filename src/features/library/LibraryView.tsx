@@ -647,7 +647,7 @@ function AttachedFile({ src, onReplace }: { src: Source; onReplace: () => void }
   );
 }
 
-const WHERE: Record<Citation['where'], string> = { inline: 'Text', block: 'Block', quote: 'Excerpt', calc: 'Input', file: 'File', header: 'Header' };
+const WHERE: Record<Citation['where'], string> = { inline: 'Text', block: 'Block', quote: 'Excerpt', calc: 'Input', file: 'File', header: 'Header', cell: 'Table cell' };
 
 function CitedBy({ groups, compact }: { groups: { page: any; refs: Citation[] }[]; compact?: boolean }) {
   return (

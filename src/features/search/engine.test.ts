@@ -2,12 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { parseQuery, search } from './engine';
 import { page, stateWith } from '../../../test/calc-fixture';
 import { makeBlock, txt } from '../../blocks/defaults';
+import type { Notebook } from '../../types';
 
 function fixture() {
   const p1 = page('p1', 'Beam B3', [txt('Nozzle reinforcement and cavitation checks'), makeBlock('calc', { source: 'E = 200 GPa' }), makeBlock('calc', { source: 'P = 3 bar' })], { kind: 'calc', status: 'issued' });
   const p2 = page('p2', 'Lab day', [makeBlock('callout', { type: 'assumption', text: 'Ambient is 20 °C' }), makeBlock('sketch', { strokes: [], paper: 'grid', height: 100, caption: 'rig layout' })], { kind: 'experiment' });
   const s = stateWith([p1, p2]);
-  return { ...s, notebooks: { nb1: { id: 'nb1', vaultId: 'vault1', title: 'Pump skid 2025', icon: '', color: '', order: 0, createdAt: 0, updatedAt: 0 } } };
+  return { ...s, notebooks: { nb1: { id: 'nb1', vaultId: 'vault1', title: 'Pump skid 2025', icon: '', color: '', order: 0, createdAt: 0, updatedAt: 0 } as Notebook } };
 }
 
 describe('search', () => {
@@ -34,5 +35,19 @@ describe('search', () => {
     expect(search('is:assumption open', st).hits[0]?.pageId).toBe('p2');
     expect(search('has:sketch', st).hits[0]?.pageId).toBe('p2');
     expect(search('rig', st).hits[0]?.blockType).toBe('sketch'); // captions are what search finds
+  });
+});
+
+describe('typed properties', () => {
+  it('filters by notebook-defined property with prop:key=value', () => {
+    const st = fixture();
+    st.notebooks.nb1.properties = [{ key: 'equipment-no', label: 'Equipment no.', type: 'text' }];
+    st.pages.p1.props = { 'equipment-no': 'P-101' };
+    st.pages.p2.props = { 'equipment-no': 'HX-2' };
+    expect(search('prop:equipment-no=p-101', st).pageCount).toBe(1);
+    expect(search('"prop:Equipment no.=HX"', st).hits[0]?.pageId).toBe('p2'); // label with spaces: quote the whole filter
+    expect(search('prop:equipment-no', st).pageCount).toBe(2);
+    // plain words also find property values
+    expect(search('HX-2', st).hits[0]?.pageId).toBe('p2');
   });
 });

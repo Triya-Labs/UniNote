@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MoreHorizontal, Lock, Stamp as StampIcon, FileDown, Printer, Copy, Trash2, Pin, PinOff, Layers, Grid3x3, GitCompare,
-  BookmarkPlus, ShieldCheck, Send, Inbox, FolderInput, Ruler, Eye, EyeOff, AlertCircle, Tag, X, FilePlus2, Columns2, Hash, FileCode2
+  BookmarkPlus, ShieldCheck, Send, Inbox, FolderInput, Ruler, Eye, EyeOff, AlertCircle, Tag, X, FilePlus2, Columns2, Hash, FileCode2,
+  Users, ListPlus
 } from 'lucide-react';
-import type { Page, PaperStyle, StatusState } from '../types';
+import type { Page, PaperStyle, StatusState, PropertyDef } from '../types';
 import {
   useStore, updatePage, putPage, setStatus, startNewRevision, statusLabel, nextRev, sealPage, trashPage, duplicatePage,
-  saveCustomKind, setUI, canEditPage, insertBlock, settings, vaultNotebooks, movePage, toast
+  saveCustomKind, setUI, canEditPage, insertBlock, settings, vaultNotebooks, movePage, toast, navigate
 } from '../store';
+import { evaluatePage } from '../calc/engine';
+import { flashCalcLine } from '../calc/events';
 import { KINDS, kindName, kindIcon, kindDef } from '../kinds';
 import { BlockList } from '../editor/BlockList';
 import { Menu, type MenuEntry } from '../ui/Popover';
@@ -15,7 +18,7 @@ import { ask, confirmDialog } from '../ui/Dialogs';
 import { countUnsourced } from '../calc/api';
 import { exportPageMarkdown, exportPageHtml, printPage, exportReviewFile, pickAndImportReview } from '../features/export';
 import { focusBlock } from '../editor/focus';
-import { isoDateTime, relTime, longDate } from '../util/dates';
+import { isoDateTime, relTime, longDate, isoDate, hhmm } from '../util/dates';
 
 const PAPERS: { id: PaperStyle; label: string }[] = [
   { id: 'blank', label: 'Blank' }, { id: 'ruled', label: 'Ruled' }, { id: 'grid', label: '5 mm grid' },
@@ -52,6 +55,8 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
   const KindIcon = kindIcon(page.kind);
   const editable = canEditPage(page);
   const def = kindDef(page.kind);
+  // The stamp carries who set the current state and when (spec §6.4), from the trail.
+  const lastStatus = page.statusLog.length ? page.statusLog[page.statusLog.length - 1] : null;
 
   useEffect(() => {
     if (focusId === '__title__' && titleRef.current) {
@@ -116,6 +121,14 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
       }
     },
     { label: 'Duplicate', icon: Copy, onSelect: () => duplicatePage(page.id) },
+    ...(page.kind === 'journal' ? [{
+      label: 'Meeting minutes for this day', icon: Users, sub: 'Date and time prefilled; linked from this journal page',
+      onSelect: () => setUI({ newPageOpen: { kind: 'meeting', fromJournal: page.id, notebookId: vaultNotebooks().find((n) => !n.system)?.id } })
+    } as MenuEntry] : []),
+    ...(nb && !nb.system ? [{
+      label: 'Notebook properties…', icon: ListPlus, sub: nb.properties?.length ? `${nb.properties.length} typed field${nb.properties.length === 1 ? '' : 's'}` : 'Typed fields for every page in this notebook',
+      onSelect: () => navigate({ name: 'notebook', notebookId: nb.id })
+    } as MenuEntry] : []),
     {
       label: 'Save as page kind', icon: BookmarkPlus, sub: 'Reuse this layout as a template', onSelect: async () => {
         const n = await ask({ title: 'Save as page kind', label: 'Name', initial: page.title || kindName(page.kind) });
@@ -145,7 +158,7 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
         {nb && !nb.system && <span className="muted">{nb.icon} {nb.title}</span>}
         <span className="spacer" />
         {unsourced > 0 && (
-          <button className="chip amber" onClick={() => setUI({ contextOpen: true, contextTab: 'quantities' })} title="Inputs without a source">
+          <button className="chip amber" onClick={() => jumpToUnsourced(page)} title="Inputs without a source — click to jump to the first">
             <AlertCircle size={11} /> {unsourced} input{unsourced > 1 ? 's' : ''} unsourced
           </button>
         )}
@@ -154,6 +167,7 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
             {page.locked && <Lock size={11} />}
             <span>{statusLabel(page.status)}</span>
             <span className="st-rev">Rev {page.rev}</span>
+            {lastStatus && <span className="st-meta hide-phone">{lastStatus.by} · {isoDate(lastStatus.at)}</span>}
           </button>
         )}
         {!embedded && (
@@ -210,6 +224,8 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
         </div>
       )}
 
+      {nb && !nb.system && <PropFields page={page} defs={nb.properties ?? []} editable={editable} />}
+
       <Tags page={page} editable={editable} />
 
       {menu && <Menu anchor={menu} items={moreItems} onClose={() => setMenu(null)} width={260} placement="bottom-end" />}
@@ -221,9 +237,51 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
 function changeKind(page: Page, kind: Page['kind']) {
   const def = kindDef(kind);
   const header = { ...page.header };
-  for (const k of def?.header ?? []) if (!(k in header)) header[k] = k === 'By' ? settings().author : '';
+  for (const k of def?.header ?? []) if (!(k in header)) header[k] = k === 'By' ? settings().author : k === 'Date' ? isoDate() : k === 'Time' ? hhmm() : '';
   const isEmpty = page.blocks.length <= 1 && !(page.blocks[0]?.data?.text);
   updatePage(page.id, { kind, header, ...(isEmpty && def ? { blocks: def.blocks() } : {}) });
+}
+
+/** Jump to the first calculation input without a source (spec §6.2: "click it, jump to the input"). */
+function jumpToUnsourced(page: Page) {
+  const pc = evaluatePage(page);
+  for (const b of page.blocks) {
+    const lines = pc.blocks.get(b.id);
+    const l = lines?.find((x) => x.isInput && !x.sourced);
+    if (l) {
+      setUI({ flashBlockId: b.id });
+      flashCalcLine({ blockId: b.id, name: l.name, line: l.i }, 250);
+      return;
+    }
+  }
+  setUI({ contextOpen: true, contextTab: 'quantities' });
+}
+
+/** Notebook-defined typed properties (Equipment no., Discipline, Sample ID …) as fields under the title block. */
+function PropFields({ page, defs, editable }: { page: Page; defs: PropertyDef[]; editable: boolean }) {
+  if (!defs.length) return null;
+  const set = (key: string, v: string) => putPage(page.id, { props: { ...page.props, [key]: v } });
+  return (
+    <div className="title-block props" aria-label="Properties">
+      {defs.map((d) => {
+        const v = page.props?.[d.key] ?? '';
+        return (
+          <label key={d.key} className="tb-field">
+            <span className="tb-label">{d.label}</span>
+            {d.type === 'choice' ? (
+              <select className="tb-input" value={v} disabled={!editable} onChange={(e) => set(d.key, e.target.value)}>
+                <option value="">—</option>
+                {(d.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
+                {v && !(d.options ?? []).includes(v) && <option value={v}>{v}</option>}
+              </select>
+            ) : (
+              <input className="tb-input" type={d.type === 'number' ? 'number' : d.type === 'date' ? 'date' : 'text'} inputMode={d.type === 'number' ? 'decimal' : undefined} value={v} readOnly={!editable} placeholder="—" onChange={(e) => set(d.key, e.target.value)} />
+            )}
+          </label>
+        );
+      })}
+    </div>
+  );
 }
 
 function Tags({ page, editable }: { page: Page; editable: boolean }) {

@@ -46,6 +46,8 @@ export interface ParsedMd {
   title?: string;
   tags: string[];
   header: Record<string, string>;
+  /** Notebook-defined typed properties ("prop.<key>" in front matter). */
+  props?: Record<string, string>;
   kind?: string;
   blocks: Block[];
   /** Relative paths of images/files referenced (for zip imports). */
@@ -99,6 +101,7 @@ export function parseMarkdown(src: string, opts: { plain?: boolean } = {}): Pars
       else if (key === 'tags') out.tags = val.replace(/^\[|\]$/g, '').split(',').map((t) => t.trim().replace(/^#/, '')).filter(Boolean);
       else if (key === 'kind') out.kind = unquote(val);
       else if (['status', 'rev', 'created', 'updated'].includes(key)) continue;
+      else if (key.startsWith('prop.')) { if (val) (out.props ??= {})[key.slice(5)] = unquote(val); }
       else if (val) out.header[key] = unquote(val);
     }
   }

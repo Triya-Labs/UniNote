@@ -45,12 +45,18 @@ export function App() {
     meta?.setAttribute('content', st.theme === 'dark' ? '#111418' : st.theme === 'sunlight' ? '#ffffff' : '#f4f1ea');
   }, [st.theme, st.fieldMode, st.reduceMotion, st.textScale]);
 
-  // Field mode keeps the screen awake.
+  // Field mode keeps the screen awake. The browser drops the lock when the tab is hidden, so it is taken again on return.
   useEffect(() => {
     if (!st.fieldMode || !('wakeLock' in navigator)) return;
-    let lock: any;
-    (navigator as any).wakeLock.request('screen').then((l: any) => (lock = l)).catch(() => {});
-    return () => lock?.release?.();
+    let lock: any, gone = false;
+    const acquire = () => {
+      if (gone || (lock && !lock.released)) return;
+      (navigator as any).wakeLock.request('screen').then((l: any) => { lock = l; if (gone) l.release?.(); }).catch(() => {});
+    };
+    acquire();
+    const onVis = () => { if (document.visibilityState === 'visible') acquire(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { gone = true; document.removeEventListener('visibilitychange', onVis); lock?.release?.(); };
   }, [st.fieldMode]);
 
   // Global keyboard shortcuts.
@@ -71,6 +77,8 @@ export function App() {
       else if (mod && e.key === '\\') { e.preventDefault(); setUI((u) => ({ sidebarOpen: !u.sidebarOpen })); }
       else if (mod && e.key === '.') { e.preventDefault(); setUI((u) => ({ contextOpen: !u.contextOpen })); }
       else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); }
+      // Ctrl+/ opens the shortcut sheet anywhere, also while typing (the sheet reads the focused block type as it opens).
+      else if (mod && !e.altKey && (e.key === '/' || e.key === '?' || e.code === 'Slash')) { e.preventDefault(); setUI((u) => ({ shortcutsOpen: !u.shortcutsOpen })); }
       else if (mod && e.key.toLowerCase() === 'p') { const pid = currentPageId(); if (pid) { e.preventDefault(); setUI({ printPageId: pid }); } }
       else if (e.altKey && e.key === 'ArrowLeft' && !typing) { e.preventDefault(); goBack(); }
       else if (e.key === '?' && !typing) { e.preventDefault(); setUI({ shortcutsOpen: true }); }

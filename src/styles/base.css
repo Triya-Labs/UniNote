@@ -12,6 +12,15 @@ body,
   height: 100%;
   margin: 0;
 }
+/* iOS Safari: follow the dynamic viewport so the bottom bar is not left under a collapsing toolbar.
+   Guarded so browsers without dvh keep the plain 100% (a 100vh fallback would be the classic too-tall bug). */
+@supports (height: 100dvh) {
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+  }
+}
 
 html,
 body {
@@ -383,6 +392,7 @@ button.chip:hover {
 .chip.hollow {
   background: transparent;
   border-style: dashed;
+  border-color: var(--line-muted);
   color: var(--ink-3);
 }
 
@@ -400,7 +410,7 @@ button.chip:hover {
   color: var(--accent-ink);
 }
 .badge.muted {
-  background: var(--line);
+  background: var(--line-muted);
   color: var(--ink-2);
 }
 .badge.amber {
@@ -416,6 +426,7 @@ button.chip:hover {
   min-width: 200px;
   max-width: min(420px, calc(100vw - 16px));
   max-height: min(480px, calc(100vh - 16px));
+  max-height: min(480px, calc(100dvh - 16px));
   overflow: auto;
   padding: 5px;
   background: var(--raised);
@@ -516,6 +527,7 @@ button.chip:hover {
   width: 100%;
   max-width: 560px;
   max-height: 80vh;
+  max-height: 80dvh;
   display: flex;
   flex-direction: column;
   background: var(--raised);
@@ -531,6 +543,7 @@ button.chip:hover {
 .modal.full {
   max-width: 1200px;
   height: 86vh;
+  height: 86dvh;
   max-height: none;
 }
 @keyframes modal-in {
@@ -576,12 +589,15 @@ button.chip:hover {
   .modal.full {
     max-width: none;
     max-height: 92vh;
+    max-height: 92dvh;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     animation: sheet-in 300ms var(--ease-out);
-    padding-bottom: env(safe-area-inset-bottom);
+    /* sits on the screen edge: clear the home indicator and the on-screen keyboard */
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
   }
   .modal.full {
     height: 92vh;
+    height: 92dvh;
   }
 }
 @keyframes sheet-in {

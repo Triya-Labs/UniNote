@@ -35,7 +35,8 @@ export function canRecord(): boolean {
 }
 
 function pickMime(): string {
-  const prefs = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/ogg;codecs=opus'];
+  // AAC in MP4 first: it plays everywhere, Safari included. Opus/WebM for the rest; the browser picks otherwise.
+  const prefs = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
   for (const m of prefs) { try { if ((window as any).MediaRecorder?.isTypeSupported?.(m)) return m; } catch { /* ignore */ } }
   return '';
 }

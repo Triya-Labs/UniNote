@@ -1217,7 +1217,8 @@ function run(page: Page, s: AppState, o: Opts, deps: Map<ID, PageCalc>): PageCal
     curTables = prevTables;
   }
 
-  return { pageId: page.id, blocks: blocksOut, names, quantities, unsourced: page.kind === 'calc' ? unsourced : 0, sys: o.sys, sig: o.sig, scope, flags, cardFlags, cards };
+  // Unsourced inputs are counted on every page kind (a free note with a calculation still needs its "says who?").
+  return { pageId: page.id, blocks: blocksOut, names, quantities, unsourced, sys: o.sys, sig: o.sig, scope, flags, cardFlags, cards };
 
   // ---------------------------------------------------------------- one line
   function evalLine(raw: string, i: number, b: Block, d: CalcData): CalcLine {

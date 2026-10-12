@@ -496,7 +496,7 @@
   top: auto;
   left: 8px;
   right: 8px;
-  bottom: calc(62px + env(safe-area-inset-bottom) + 8px);
+  bottom: calc(62px + env(safe-area-inset-bottom, 0px) + 8px);
   transform: none;
   flex-direction: row;
   overflow-x: auto;
@@ -532,7 +532,7 @@
   margin: 0 3px;
 }
 [data-field='true'] .pen-palette.dock-bottom {
-  bottom: calc(76px + env(safe-area-inset-bottom) + 8px);
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px) + 8px);
 }
 
 /* ------------------------------------------------------------------ margin ink */

@@ -38,7 +38,7 @@ export interface UIState {
   searchOpen: boolean;
   searchQuery: string;
   captureOpen: boolean;
-  newPageOpen: { notebookId?: ID; parentId?: ID | null } | null;
+  newPageOpen: { notebookId?: ID; parentId?: ID | null; kind?: PageKind; fromJournal?: ID } | null;
   split: { kind: 'page'; pageId: ID } | { kind: 'pdf'; fileId: ID; page?: number; sourceId?: ID } | null;
   focusBlockId: ID | null; // block to focus (caret) after render
   flashBlockId: ID | null; // block to scroll to & highlight
@@ -436,7 +436,10 @@ async function loadVault(vaults: Vault[], vaultId: ID) {
   // Open the last page used, or today's Journal.
   const last = safeBoot ? undefined : (await db.meta.get('lastPage:' + vaultId))?.value;
   const target = last && get().pages[last] && !get().pages[last].trashed ? last : ensureJournal(isoDate());
-  setUI({ route: { name: 'page', pageId: target }, back: [], focusBlockId: last ? null : get().pages[target]?.blocks.at(-1)?.id ?? null });
+  // Principle 1: a blinking cursor within two seconds — focus the last writable block of the page we open on.
+  const tp = get().pages[target];
+  const focusable = tp && !tp.locked ? [...tp.blocks].reverse().find((b) => ['text', 'checklist', 'callout', 'quote'].includes(b.type))?.id ?? null : null;
+  setUI({ route: { name: 'page', pageId: target }, back: [], focusBlockId: focusable });
   if (safeBoot) toast('UniNote opened on the Journal because the last launch crashed. Your notes are intact.', { tone: 'warn', sticky: true, action: { label: 'OK', run: () => {} } });
   void v;
 }
@@ -580,6 +583,7 @@ export interface NewPageOpts {
   journalDate?: string;
   open?: boolean;
   capture?: Page['capture'];
+  props?: Record<string, string>;
 }
 
 export function createPage(o: NewPageOpts): ID {
@@ -618,7 +622,7 @@ export function createPage(o: NewPageOpts): ID {
     updatedAt: now,
     blocks,
     header,
-    props: {},
+    props: o.props ?? {},
     tags: [],
     status: 'draft',
     statusLog: [],
@@ -769,7 +773,11 @@ export async function setStatus(pageId: ID, state: StatusState, note?: string) {
   const patch: Partial<Page> = { status: state, statusLog: [...p.statusLog, ev] };
   if (state === 'issued') {
     patch.locked = true;
-    patch.blocks = p.blocks.map((b) => (b.changed ? { ...b, changed: false } : b));
+    patch.blocks = p.blocks.map((b) => {
+      const nb = b.changed ? { ...b, changed: false } : b;
+      if (nb.type === 'calc' && nb.data?.ripple) { const { ripple: _r, ...rest } = nb.data; return { ...nb, data: rest }; }
+      return nb;
+    });
     const rev: Revision = {
       id: uid(), pageId, rev: p.rev, at: Date.now(), by: settings().author, status: state,
       title: p.title, blocks: structuredClone(p.blocks), header: { ...p.header }, note
@@ -826,8 +834,12 @@ export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, dat
   const b = makeBlock(type, data);
   if (p.locked) { lockedNotice(pageId); return ''; }
   if (p.sealed) {
-    // Sealed pages accept only appended blocks.
-    mutateBlocks(pageId, (bs) => [...bs, b]);
+    // Sealed pages accept only dated addenda at the bottom: a block added after the seal is preceded by an addendum
+    // stamp unless one was added in the last half hour (several blocks make up one addendum).
+    const isAddendum = type === 'stamp' && data?.kind === 'addendum';
+    const recent = p.blocks.some((x) => x.type === 'stamp' && x.data?.kind === 'addendum' && x.createdAt >= p.sealed!.at && Date.now() - x.createdAt < 30 * 60_000);
+    const stamp = isAddendum || recent ? [] : [makeBlock('stamp', { kind: 'addendum', at: Date.now(), by: settings().author })];
+    mutateBlocks(pageId, (bs) => [...bs, ...stamp, b]);
   } else {
     const i = afterId ? p.blocks.findIndex((x) => x.id === afterId) : -1;
     const at = afterId == null ? (opts.before ? 0 : p.blocks.length) : i + (opts.before ? 0 : 1);

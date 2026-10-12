@@ -46,7 +46,7 @@ export function TextBlock({ block, page, editable, update, focus, clearFocus, ct
     const i = blocks.findIndex((b) => b.id === block.id);
 
     // Slash menu on an empty line (or at line start)
-    if (e.key === '/' && val.trim() === '') {
+    if (e.key === '/' && val.trim() === '' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       openSlash(page.id, block.id, el.getBoundingClientRect());
       return true;
@@ -90,7 +90,7 @@ export function TextBlock({ block, page, editable, update, focus, clearFocus, ct
       return true;
     }
     if (e.key === 'Backspace' && caret === 0 && el.selectionEnd === 0) {
-      if (v !== 'p') {
+      if (v !== 'p' || d.indent) {
         e.preventDefault();
         if (d.indent) update({ indent: d.indent - 1 });
         else update({ variant: 'p' });
@@ -114,7 +114,8 @@ export function TextBlock({ block, page, editable, update, focus, clearFocus, ct
       }
       if (i === 0 && val === '') { e.preventDefault(); setUI({ focusBlockId: '__title__' }); return true; }
     }
-    if (e.key === 'Tab' && (v === 'bullet' || v === 'numbered')) {
+    // Tab / Shift+Tab indent any text block (lists, paragraphs, headings), up to four levels.
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       update({ indent: Math.max(0, Math.min(4, (d.indent ?? 0) + (e.shiftKey ? -1 : 1))) });
       return true;
@@ -134,7 +135,8 @@ export function TextBlock({ block, page, editable, update, focus, clearFocus, ct
       const next = blocks[i + 1];
       if (next) { e.preventDefault(); focusBlock(next.id, 'start'); return true; }
     }
-    if (e.key === 'Escape') { el.blur(); return true; }
+    // Esc leaves the text but keeps the block outline focused, so block keys (Alt+↑/↓, Ctrl+D, Del) still apply.
+    if (e.key === 'Escape') { const shell = el.closest<HTMLElement>('[data-block]'); if (shell) shell.focus(); else el.blur(); return true; }
   };
 
   const marker = v === 'bullet' ? <span className="li-mark bullet" aria-hidden>{['•', '◦', '▪', '–', '•'][d.indent ?? 0]}</span>

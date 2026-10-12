@@ -6,8 +6,7 @@ import {
 } from 'lucide-react';
 import {
   useStore, setUI, navigate, openJournal, currentPageId, vaultNotebooks, systemNotebook, createNotebook, settings,
-  updateSettings, startNewRevision, sealPage, putPage, toast
-} from '../../store';
+  updateSettings, startNewRevision, sealPage, putPage, toast, ensureJournal } from '../../store';
 import { exportPageMarkdown, exportVault, printPage } from '../export';
 import { ask, confirmDialog } from '../../ui/Dialogs';
 import { isoDate } from '../../util/dates';
@@ -50,6 +49,7 @@ export function getCommands(): Command[] {
     },
     { id: 'journal', title: "Today's journal", sub: isoDate(), icon: CalendarDays, kbd: 'Ctrl J', keywords: 'today daily diary', run: () => openJournal() },
     { id: 'day', title: 'Day view — everything from today', icon: CalendarRange, keywords: 'calendar time history when', run: () => navigate({ name: 'day', date: isoDate() }) },
+    { id: 'minutes', title: "Meeting minutes for today", sub: 'Date and time prefilled; linked from today\'s journal', icon: CalendarDays, keywords: 'meeting minutes attendees decisions actions', run: () => setUI({ newPageOpen: { kind: 'meeting', fromJournal: ensureJournal(isoDate()), notebookId: newPageTarget() } }) },
     { id: 'capture', title: 'Capture', sub: 'Photo, text, ink or voice into Scratch', icon: Zap, kbd: 'Ctrl Shift Space', keywords: 'quick note photo camera voice', run: () => setUI({ captureOpen: true }) },
     { id: 'scratch', title: 'Open Scratch', sub: 'Triage captures', icon: Inbox, keywords: 'inbox triage captures', run: () => navigate({ name: 'scratch' }) },
     { id: 'library', title: 'Open Library', sub: 'Standards, papers, datasheets', icon: Library, keywords: 'sources references bibliography', run: () => navigate({ name: 'library' }) },

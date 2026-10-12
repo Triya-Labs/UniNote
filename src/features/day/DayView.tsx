@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, BookOpenText, FilePlus2, Pencil, Stamp, CheckCircle2, CalendarX2 } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, BookOpenText, FilePlus2, Pencil, Stamp, CheckCircle2, CalendarX2, ShieldCheck } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { useStore, navigate, openPage, openJournal, statusLabel } from '../../store';
+import { useStore, navigate, openPage, openJournal, statusLabel, sealPage } from '../../store';
+import { confirmDialog } from '../../ui/Dialogs';
+import { relTime } from '../../util/dates';
 import { db } from '../../db';
 import { kindIcon, kindName } from '../../kinds';
 import { addDays, hhmm, isoDate, longDate, parseIso, pad } from '../../util/dates';
@@ -60,6 +62,7 @@ export function DayView({ date }: { date: string }) {
 
   const today = isoDate();
   const isFuture = date > today;
+  const journal = entries.find((e) => e.page.kind === 'journal')?.page;
 
   return (
     <div className="view day-view">
@@ -86,6 +89,13 @@ export function DayView({ date }: { date: string }) {
             </span>
             <ChevronRight size={16} className="muted" />
           </button>
+          {journal && (journal.sealed ? (
+            <div className="day-seal small muted"><ShieldCheck size={14} /> Sealed by {journal.sealed.by} {relTime(journal.sealed.at)} — only dated addenda can be added.</div>
+          ) : (
+            <button className="btn outline day-seal-btn" onClick={async () => {
+              if (await confirmDialog({ title: `Seal ${longDate(date)}?`, message: 'Like ruling a line under a lab notebook entry: the day\'s journal page then accepts only dated addenda at the bottom, never edits.', confirm: 'Seal this day' })) sealPage(journal.id);
+            }}><ShieldCheck size={15} /> Seal this day</button>
+          ))}
 
           <h2 className="vw-group-h">Pages created or edited <span className="badge muted tnum">{entries.length}</span></h2>
           {entries.length === 0 ? (

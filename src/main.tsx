@@ -16,6 +16,7 @@ import * as storeModule from './store';
 import { init, useStore, flush, toast } from './store';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { errorText } from './boot';
+import { installViewportVars } from './util/viewport';
 
 if (import.meta.env.DEV) Object.assign(window as any, { __store: useStore, __app: storeModule });
 
@@ -56,3 +57,4 @@ createRoot(document.getElementById('root')!).render(
 );
 
 init();
+installViewportVars();

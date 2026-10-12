@@ -431,7 +431,7 @@ button.sc-warn:hover {
   transition: background var(--dur) var(--ease);
 }
 .st-ref + .st-ref {
-  border-top: 1px dashed var(--line);
+  border-top: 1px dashed var(--line-muted, var(--line));
 }
 .st-ref:hover {
   background: var(--accent-soft);

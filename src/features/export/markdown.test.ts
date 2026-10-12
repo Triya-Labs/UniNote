@@ -24,3 +24,14 @@ describe('markdown import/export', () => {
     expect(back.blocks.find((b) => b.type === 'code')?.data.code).toBe('x = 1');
   });
 });
+
+describe('typed properties in front matter', () => {
+  it('round-trips prop.<key> fields', () => {
+    const p = page('p1', 'Props', [txt('x')], { props: { 'equipment-no': 'P-101', 'uninote.review': '1' } });
+    const md = pageMarkdownWithAssets(p, new Map());
+    expect(md).toContain('"prop.equipment-no": "P-101"');
+    expect(md).not.toContain('uninote.review');
+    const back = parseMarkdown(md);
+    expect(back.props).toEqual({ 'equipment-no': 'P-101' });
+  });
+});
