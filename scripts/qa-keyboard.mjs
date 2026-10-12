@@ -1,4 +1,5 @@
-// Keyboard / a11y checks: Ctrl+/ sheet while typing, Alt+ArrowDown on a non-text block, MathML present.
+// Keyboard / a11y checks (spec §11): Ctrl+/ sheet while typing, block keys on a non-text shell, Tab indent, MathML, sidebar and palette focus.
+// Usage: CHROMIUM=/path/to/chrome node scripts/qa-keyboard.mjs   (dev server on '+(process.env.URL ?? 'http://localhost:5173/')+')
 import { chromium } from 'playwright';
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
@@ -7,7 +8,7 @@ page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 300)); });
 const ok = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : '')); if (!cond) process.exitCode = 1; };
 
-await page.goto('http://localhost:5174/', { waitUntil: 'networkidle' });
+await page.goto(''+(process.env.URL ?? 'http://localhost:5173/')+'', { waitUntil: 'networkidle' });
 await page.waitForTimeout(800);
 const welcome = await page.evaluate(() => { const p = window.__app.vaultPages().find((p) => p.title.startsWith('Welcome')); window.__app.navigate({ name: 'page', pageId: p.id }); return p.id; });
 await page.waitForTimeout(800);

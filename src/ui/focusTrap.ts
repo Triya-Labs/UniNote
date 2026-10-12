@@ -1,7 +1,5 @@
 import { useEffect, type RefObject } from 'react';
 
-/** Roots currently trapping focus (a StrictMode re-mount must not be mistaken for a close). */
-const ACTIVE = new Set<HTMLElement>();
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),[contenteditable="true"]';
 
 /** Elements inside `root` that Tab can reach (visible, not inert). */
@@ -10,6 +8,10 @@ export function focusables(root: HTMLElement): HTMLElement[] {
     (el) => !el.closest('[inert],[aria-hidden="true"]') && (el.offsetWidth > 0 || el.offsetHeight > 0 || el === document.activeElement)
   );
 }
+
+interface Trap { prev: HTMLElement | null; block?: string; closed: boolean }
+/** One record per trapping root. It survives React's dev-mode effect re-run, so the remembered element is the real one. */
+const TRAPS = new Map<HTMLElement, Trap>();
 
 /**
  * Keeps keyboard focus inside `ref` while `active`: remembers the element that had focus, moves focus in
@@ -22,9 +24,14 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     if (!active) return;
     const root = ref.current;
     if (!root) return;
-    const prev = document.activeElement as HTMLElement | null;
-    const prevBlock = prev?.closest<HTMLElement>('[data-block]')?.id;
-    ACTIVE.add(root);
+    let trap = TRAPS.get(root);
+    if (!trap) {
+      const prev = document.activeElement as HTMLElement | null;
+      trap = { prev, block: prev?.closest<HTMLElement>('[data-block]')?.id, closed: false };
+      TRAPS.set(root, trap);
+    }
+    trap.closed = false;
+    const t = trap;
 
     if (!root.contains(document.activeElement)) {
       const first = (initial && (root.matches(initial) ? root : root.querySelector<HTMLElement>(initial))) ||
@@ -46,15 +53,18 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
 
     return () => {
       root.removeEventListener('keydown', onKey);
-      ACTIVE.delete(root);
-      if (!restore) return;
-      // After React has finished the commit (an `inert` ancestor may still be in place during cleanup).
+      t.closed = true;
+      // After React has finished the commit: a dev re-mount reopens the same trap, and an `inert` ancestor may still be
+      // in place during cleanup.
       queueMicrotask(() => {
-        if (ACTIVE.has(root)) return; // re-activated (dev StrictMode), not closed
+        if (!t.closed || TRAPS.get(root) !== t) return;
+        TRAPS.delete(root);
+        if (!restore) return;
         const a = document.activeElement;
         if (a && a !== document.body && !root.contains(a) && a.isConnected) return; // something else took focus
+        const { prev, block } = t;
         if (prev && prev.isConnected && prev !== document.body) { prev.focus({ preventScroll: true }); return; }
-        const blk = prevBlock ? document.getElementById(prevBlock) : null;
+        const blk = block ? document.getElementById(block) : null;
         const target = blk && ((blk.querySelector('.block-body') ?? blk).querySelector<HTMLElement>(FOCUSABLE) ?? blk);
         target?.focus({ preventScroll: true });
       });
