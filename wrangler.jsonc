@@ -4,7 +4,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "uninote",
-  "compatibility_date": "2026-10-01",
+  "compatibility_date": "2025-09-01",
   "assets": {
     "directory": "./dist",
     // Unknown paths get index.html (the app has no server routes); files keep their own URLs.
