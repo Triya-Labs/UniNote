@@ -79,7 +79,10 @@ location /uninote/ {
 `wrangler.jsonc` at the repository root deploys `dist/` as Worker static assets with SPA fallback. In the Cloudflare
 dashboard the Workers Builds settings for the project should be: build command `npm run build`, deploy command
 `npx wrangler deploy`, root directory `/`. Leave `BASE` unset (the Worker serves from `/`). Cloudflare adds its own
-caching; the headers in §2 can be set with a `public/_headers` file (Workers static assets honour it).
+caching; the headers in §2 can be set with a `public/_headers` file (Workers static assets honour it). `.npmrc` sets
+`playwright_skip_browser_download=1` so the hosted install does not try to download browsers (the smoke job installs
+Chromium explicitly); if the build image ignores `.npmrc`, set the environment variable `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`
+in the project settings.
 
 ## 3. Updates
 
