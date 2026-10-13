@@ -2,6 +2,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { getFile, updateFile } from '../../store';
+import { capRenderScale, MAX_THUMB_EDGE } from './pdfInk';
 
 type PdfLib = typeof import('pdfjs-dist');
 let libP: Promise<PdfLib> | null = null;
@@ -24,7 +25,9 @@ export async function loadPdf(data: Blob | ArrayBuffer | Uint8Array): Promise<PD
   return lib.getDocument({ data: bytes, isEvalSupported: false }).promise;
 }
 
-// Documents stay open while their file is shown somewhere; a tiny cache avoids reparsing.
+// Documents stay open while their file is shown somewhere; a tiny cache avoids reparsing. Each parsed document holds
+// its bytes plus decoded fonts/images in the worker, so the cache is small and evicted documents are destroyed.
+const DOC_CACHE_MAX = 3;
 const docCache = new Map<string, Promise<PDFDocumentProxy>>();
 
 /** Open a stored file (FileRec) as a PDF, cached by file id. */
@@ -37,12 +40,15 @@ export function openPdfFile(fileId: string): Promise<PDFDocumentProxy> {
     });
     p.catch(() => docCache.delete(fileId));
     docCache.set(fileId, p);
-    if (docCache.size > 6) {
+    while (docCache.size > DOC_CACHE_MAX) {
       const [oldest] = docCache.keys();
       const old = docCache.get(oldest);
       docCache.delete(oldest);
       old?.then((d) => d.destroy()).catch(() => {});
     }
+  } else {
+    // Refresh insertion order so the documents in use are evicted last.
+    docCache.delete(fileId); docCache.set(fileId, p);
   }
   return p;
 }
@@ -144,7 +150,8 @@ export function pdfThumb(fileId: string, width = 160): Promise<string | null> {
         const doc = await openPdfFile(fileId);
         const page = await doc.getPage(1);
         const v1 = page.getViewport({ scale: 1 });
-        const scale = (width * 2) / v1.width;
+        // Two device px per CSS px, capped to the thumbnail canvas budget (long edge ≤ 4096, ≤ 16 M px).
+        const scale = capRenderScale((width * 2) / v1.width, 1, v1.width, v1.height, { maxEdge: MAX_THUMB_EDGE });
         const vp = page.getViewport({ scale });
         const c = document.createElement('canvas');
         c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);

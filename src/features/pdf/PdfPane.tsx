@@ -2,10 +2,17 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import {
   X, ZoomIn, ZoomOut, MoveHorizontal, Search, ChevronUp, ChevronDown, TextSelect, Highlighter, Crop, Library, Quote,
-  FileWarning, Download, Loader2, Copy, ArrowRight, Trash2, BookOpenText
+  FileWarning, Download, Loader2, Copy, ArrowRight, Trash2, BookOpenText, PenLine
 } from 'lucide-react';
-import type { FileRec, Source } from '../../types';
+import type { FileRec, InkStroke, Source } from '../../types';
 import { useStore, setUI, getFile, addSource, updateSource, putFile, toast, openPage, navigate } from '../../store';
+import { db } from '../../db';
+import { InkSurface } from '../ink/InkSurface';
+import { penWake, isReplayedPointerDown } from '../ink/penStore';
+import {
+  inkDesignSize, inkUnit, fracRectToInk, capRenderScale, strokesInRect, drawStrokesOnCanvas, inkColorResolver,
+  compactInk, inkIsEmpty, pdfInkKey, MAX_THUMB_EDGE
+} from './pdfInk';
 import { uid } from '../../util/id';
 import { clamp, download } from '../../util/misc';
 import { Menu } from '../../ui/Popover';
@@ -17,6 +24,8 @@ import './pdf.css';
 
 type Mode = 'select' | 'excerpt' | 'clip';
 type HL = NonNullable<Source['highlights']>[number];
+type Ink = Record<number, InkStroke[]>;
+const INK_SAVE_MS = 400;
 const GAP = 14; // px between pages
 const PAD = 16; // px around pages
 
@@ -42,6 +51,16 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
   const scroller = useRef<HTMLDivElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const pending = useRef<number | null>(page ?? null);
+  const penActive = useStore((s) => s.ui.penActive);
+  const canWriteInk = useStore((s) => !s.ui.locked);
+  // Ink over the pages: page number → strokes in page-relative units (PDF_INK_W wide). Kept here while the pane is
+  // open; saved (debounced) on the Library source when there is one, else in db.meta under pdfink:<fileId>.
+  const [inkOn, setInkOn] = useState(false);
+  const [ink, setInk] = useState<Ink>({});
+  const inkRef = useRef<Ink>({});
+  const inkLoaded = useRef(false);
+  const inkTimer = useRef<any>(null);
+  const inkActive = inkOn && mode !== 'clip';
 
   // ---------------------------------------------------------------- load
   useEffect(() => {
@@ -78,6 +97,73 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
     const t = setTimeout(() => { if (src.lastPage !== cur) updateSource(src.id, { lastPage: cur }); }, 1500);
     return () => clearTimeout(t);
   }, [cur, src?.id, doc]);
+
+  // ---------------------------------------------------------------- ink persistence
+  const saveInk = useCallback(() => {
+    clearTimeout(inkTimer.current); inkTimer.current = null;
+    if (!inkLoaded.current) return;
+    const value = compactInk(inkRef.current);
+    const st = useStore.getState();
+    const s = (sourceId && st.sources[sourceId]) || sourceForFile(fileId, st);
+    if (s) updateSource(s.id, { ink: value });
+    else db.meta.put({ key: pdfInkKey(fileId), value }).catch(() => {});
+  }, [fileId, sourceId]);
+
+  useEffect(() => {
+    let dead = false;
+    inkLoaded.current = false;
+    inkRef.current = {}; setInk({}); setInkOn(false);
+    (async () => {
+      const st = useStore.getState();
+      const s = (sourceId && st.sources[sourceId]) || sourceForFile(fileId, st);
+      let loaded: Ink | undefined = s?.ink && !inkIsEmpty(s.ink) ? s.ink : undefined;
+      if (!loaded) {
+        try { loaded = (await db.meta.get(pdfInkKey(fileId)))?.value as Ink | undefined; } catch { loaded = undefined; }
+      }
+      if (dead) return;
+      inkRef.current = loaded ?? {};
+      setInk(inkRef.current);
+      inkLoaded.current = true;
+    })();
+    return () => { dead = true; if (inkTimer.current) saveInk(); };
+  }, [fileId]); // eslint-disable-line
+
+  // A source created later (first excerpt / clip) takes the ink over from db.meta.
+  useEffect(() => { if (inkLoaded.current && src?.id && !inkIsEmpty(inkRef.current) && inkIsEmpty(src.ink)) saveInk(); }, [src?.id]); // eslint-disable-line
+
+  const setPageInk = useCallback((n: number, strokes: InkStroke[]) => {
+    inkRef.current = { ...inkRef.current, [n]: strokes };
+    setInk(inkRef.current);
+    clearTimeout(inkTimer.current);
+    inkTimer.current = setTimeout(saveInk, INK_SAVE_MS);
+  }, [saveInk]);
+
+  // The Ink toggle opens the palette (colours, eraser, lasso, undo live there); closing the palette ends inking.
+  const toggleInk = (on = !inkOn) => {
+    setInkOn(on);
+    if (on) { if (mode === 'clip') setMode('select'); if (!penActive) setUI({ penActive: true }); }
+  };
+  const wasPenActive = useRef(penActive);
+  useEffect(() => { if (wasPenActive.current && !penActive) setInkOn(false); wasPenActive.current = penActive; }, [penActive]);
+
+  // A pen touching a page draws, with no mode to enter first: wake the page's ink layer and keep the first stroke.
+  const onPagesPointerDownCapture = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'pen' || inkActive || !canWriteInk || mode === 'clip' || isReplayedPointerDown(e.nativeEvent)) return;
+    const host = (e.target as Element).closest<HTMLElement>('.pdf-page');
+    if (!host) return;
+    penWake(e.nativeEvent, host, () => toggleInk(true));
+  };
+  // iPad: a stylus touching a page must not scroll it (the ink layer takes over).
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ts = (e: TouchEvent) => {
+      const t: any = e.touches[0];
+      if (t && t.touchType === 'stylus' && canWriteInk && mode !== 'clip' && (e.target as Element).closest('.pdf-page')) e.preventDefault();
+    };
+    el.addEventListener('touchstart', ts, { passive: false });
+    return () => el.removeEventListener('touchstart', ts);
+  }, [doc, mode, canWriteInk]);
 
   // ---------------------------------------------------------------- geometry
   useEffect(() => {
@@ -241,14 +327,17 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
       const pg = await doc.getPage(n);
       const base = pg.getViewport({ scale: 1 });
       let s = Math.max(2, scale * 2);
-      const maxSide = 4096;
-      s = Math.min(s, maxSide / Math.max(base.width, base.height));
+      s = capRenderScale(s, 1, base.width, base.height, { maxEdge: MAX_THUMB_EDGE });
       const vp = pg.getViewport({ scale: s });
       const full = document.createElement('canvas');
       full.width = Math.ceil(vp.width); full.height = Math.ceil(vp.height);
       const fctx = full.getContext('2d')!;
       fctx.fillStyle = '#fff'; fctx.fillRect(0, 0, full.width, full.height);
       await pg.render({ canvasContext: fctx, viewport: vp }).promise;
+      // Ink that lies inside the clipped rectangle goes into the figure.
+      const design = inkDesignSize(base.width, base.height);
+      const inked = strokesInRect(inkRef.current[n] ?? [], fracRectToInk(r, design));
+      if (inked.length) drawStrokesOnCanvas(fctx, inked, full.width, full.height, design, inkColorResolver(scroller.current?.querySelector('.pdf-ink') ?? scroller.current));
       const [x, y, w, h] = [r[0] * full.width, r[1] * full.height, r[2] * full.width, r[3] * full.height].map(Math.round);
       const out = document.createElement('canvas');
       out.width = Math.max(1, w); out.height = Math.max(1, h);
@@ -280,6 +369,7 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
       if (sel) { setSel(null); window.getSelection()?.removeAllRanges(); e.stopPropagation(); }
       else if (findOpen) { setFindOpen(false); setQ(''); e.stopPropagation(); }
       else if (mode !== 'select') { setMode('select'); e.stopPropagation(); }
+      else if (inkOn) { setInkOn(false); e.stopPropagation(); }
     }
   };
   const zoomBy = (f: number) => setZoom((z) => clamp(Math.round((z === 'fit' ? fitScale : z) * f * 100) / 100, 0.3, 5));
@@ -295,7 +385,7 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
   const findQ = findOpen ? q.trim() : '';
 
   return (
-    <div className="pdf-pane" tabIndex={-1} onKeyDown={onKey} data-mode={mode}>
+    <div className="pdf-pane" tabIndex={-1} onKeyDown={onKey} data-mode={mode} data-ink={inkActive ? 'on' : undefined}>
       <div className="pdf-bar" role="toolbar" aria-label="PDF reader">
         <button className="btn icon sm" onClick={() => setUI({ split: null })} aria-label="Close reader" title="Close reader"><X size={16} /></button>
         <div className="pdf-title" title={name}>
@@ -330,6 +420,16 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
           <button aria-pressed={mode === 'excerpt'} onClick={() => setMode('excerpt')} title="Highlighter — every selection becomes an excerpt"><Highlighter size={14} /><span className="pdf-ml">Excerpt</span></button>
           <button aria-pressed={mode === 'clip'} onClick={() => setMode('clip')} title="Clip — box a figure to add it as an image"><Crop size={14} /><span className="pdf-ml">Clip</span></button>
         </div>
+        <button
+          className="btn sm pdf-ink-btn"
+          aria-pressed={inkOn}
+          disabled={!canWriteInk}
+          onClick={() => toggleInk()}
+          title={inkOn ? 'Ink is on — strokes stay with this PDF page (Esc to stop)' : 'Ink — draw over the pages with the pen palette. A stylus draws without turning this on.'}
+          aria-label="Ink over the PDF"
+        >
+          <PenLine size={14} /><span className="pdf-ml">Ink</span>
+        </button>
         {src && <button className="btn icon sm" onClick={() => navigate({ name: 'library', sourceId: src.id })} aria-label="Open in Library" title="Open in Library"><Library size={15} /></button>}
       </div>
 
@@ -354,6 +454,12 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
         </div>
       )}
 
+      {mode === 'select' && inkActive && (
+        <div className="pdf-hint">
+          <PenLine size={13} /> Drawing on the PDF — ink stays with this page and comes along when you clip a figure.
+          <button className="btn sm" onClick={() => setInkOn(false)}>Done</button>
+        </div>
+      )}
       {mode !== 'select' && (
         <div className="pdf-hint">
           {mode === 'excerpt' ? <><Highlighter size={13} /> Select a passage — it lands as an excerpt on the page beside.</> : <><Crop size={13} /> Drag a box around a figure — it lands as an image with its source.</>}
@@ -372,7 +478,7 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
         ) : !doc ? (
           <div className="pdf-state"><Loader2 size={22} className="spin" /> <span className="small muted">Opening {rec?.name ?? 'PDF'}…</span></div>
         ) : (
-          <div className="pdf-pages" style={{ height: offsets[offsets.length - 1] + PAD, width: maxW * scale + PAD * 2 }}>
+          <div className="pdf-pages" style={{ height: offsets[offsets.length - 1] + PAD, width: maxW * scale + PAD * 2 }} onPointerDownCapture={onPagesPointerDownCapture}>
             {sizes.map((s, i) => (
               <PdfPage
                 key={i}
@@ -381,7 +487,14 @@ export function PdfPane({ fileId, page, sourceId }: { fileId: string; page?: num
                 top={offsets[i]}
                 w={s.w * scale}
                 h={s.h * scale}
+                pageW={s.w}
+                pageH={s.h}
                 scale={scale}
+                fileId={fileId}
+                inkActive={inkActive}
+                inkEditable={canWriteInk}
+                ink={ink[i + 1]}
+                onInk={setPageInk}
                 root={scroller.current}
                 findQ={findQ}
                 current={findQ && hits[hitIdx]?.page === i + 1 ? hits.slice(0, hitIdx).filter((x) => x.page === i + 1).length : -1}
@@ -444,7 +557,16 @@ interface PageProps {
   top: number;
   w: number;
   h: number;
+  /** Page size at scale 1 (points). */
+  pageW: number;
+  pageH: number;
   scale: number;
+  fileId: string;
+  /** The ink layer takes pen / mouse input. */
+  inkActive: boolean;
+  inkEditable: boolean;
+  ink?: InkStroke[];
+  onInk: (n: number, strokes: InkStroke[]) => void;
   root: HTMLElement | null;
   findQ: string;
   /** Index of the current find match on this page, or -1. */
@@ -455,7 +577,9 @@ interface PageProps {
   onHl: (anchor: HTMLElement, h: HL) => void;
 }
 
-const PdfPage = memo(function PdfPage({ doc, n, top, w, h, scale, root, findQ, current, mode, highlights, onClip, onHl }: PageProps) {
+const EMPTY_INK: InkStroke[] = [];
+
+const PdfPage = memo(function PdfPage({ doc, n, top, w, h, pageW, pageH, scale, fileId, inkActive, inkEditable, ink = EMPTY_INK, onInk, root, findQ, current, mode, highlights, onClip, onHl }: PageProps) {
   const ref = useRef<HTMLDivElement>(null);
   const canvasBox = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
@@ -480,18 +604,22 @@ const PdfPage = memo(function PdfPage({ doc, n, top, w, h, scale, root, findQ, c
     let dead = false;
     let task: RenderTask | null = null;
     let tl: any = null;
+    let canvas: HTMLCanvasElement | null = null;
     (async () => {
       const page = await doc.getPage(n);
       if (dead) return;
       const vp = page.getViewport({ scale });
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      const canvas = document.createElement('canvas');
+      const base = page.getViewport({ scale: 1 });
+      // Device pixels per CSS px, capped so the canvas never exceeds the pixel budget (iOS Safari refuses it).
+      const dprWant = Math.min(window.devicePixelRatio || 1, 2.5);
+      const dpr = capRenderScale(scale, dprWant, base.width, base.height) / scale;
+      canvas = document.createElement('canvas');
       canvas.width = Math.floor(vp.width * dpr);
       canvas.height = Math.floor(vp.height * dpr);
       canvas.style.width = vp.width + 'px';
       canvas.style.height = vp.height + 'px';
       const ctx = canvas.getContext('2d', { alpha: false })!;
-      task = page.render({ canvasContext: ctx, viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined });
+      task = page.render({ canvasContext: ctx, viewport: vp, transform: Math.abs(dpr - 1) > 1e-6 ? [dpr, 0, 0, dpr, 0, 0] : undefined });
       await task.promise;
       if (dead) return;
       canvasBox.current?.replaceChildren(canvas); // swap only when ready: no flash while zooming
@@ -508,7 +636,11 @@ const PdfPage = memo(function PdfPage({ doc, n, top, w, h, scale, root, findQ, c
       textRef.current.replaceChildren(holder);
       setReady((r) => r + 1);
     })().catch((e) => { if (!/Cancel|Abort/.test(e?.name ?? '')) console.warn('pdf page', n, e); });
-    return () => { dead = true; task?.cancel(); tl?.cancel?.(); };
+    return () => {
+      dead = true; task?.cancel(); tl?.cancel?.();
+      // Release the bitmap at once (a detached canvas keeps its backing store until GC, which Safari delays).
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+    };
   }, [near, scale, doc, n]);
 
   // Find: draw a box over every occurrence of the query in the text layer.
@@ -547,6 +679,8 @@ const PdfPage = memo(function PdfPage({ doc, n, top, w, h, scale, root, findQ, c
   }, [current, found]);
 
   const mine = highlights.filter((x) => x.page === n);
+  const design = useMemo(() => inkDesignSize(pageW, pageH), [pageW, pageH]);
+  const onInkChange = useCallback((strokes: InkStroke[]) => onInk(n, strokes), [onInk, n]);
 
   const rel = (e: React.PointerEvent) => {
     const b = ref.current!.getBoundingClientRect();
@@ -575,6 +709,20 @@ const PdfPage = memo(function PdfPage({ doc, n, top, w, h, scale, root, findQ, c
         </div>
       )}
       <div className="pdf-text" ref={textRef} />
+      {(inkEditable || ink.length > 0) && (
+        <InkSurface
+          className={'pdf-ink' + (inkActive ? '' : ' passive')}
+          strokes={ink}
+          onChange={onInkChange}
+          width={design.w}
+          height={design.h}
+          editable={inkEditable}
+          active={inkActive}
+          historyKey={`pdf:${fileId}:${n}`}
+          unit={inkUnit(pageW)}
+          ariaLabel={`Ink on page ${n}`}
+        />
+      )}
       <div className="pdf-hl-marks">
         {mine.map((hl) => (
           <button

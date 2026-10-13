@@ -432,6 +432,8 @@ export interface Source {
   /** PDF highlights; rects are [x, y, w, h] as fractions of the page width / height; page is 1-based. */
   highlights?: { id: ID; page: number; rects: number[][]; text: string; at: number; blockId?: ID; pageId?: ID }[];
   lastPage?: number; // last page read in the PDF reader
+  /** Ink drawn over the PDF in the reader: page number (1-based) → strokes in page-relative units (width 1000). */
+  ink?: Record<number, InkStroke[]>;
 }
 
 export interface SourceRef {

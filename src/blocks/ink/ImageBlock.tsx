@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import type { BlockProps } from '../../editor/types';
 import type { ID, ImageData, InkStroke } from '../../types';
-import { useStore, putFile, toast, getFile } from '../../store';
+import { useStore, setUI, putFile, toast, getFile } from '../../store';
 import { Menu, type MenuEntry } from '../../ui/Popover';
 import { ask } from '../../ui/Dialogs';
 import { fmtNum, parseQuantity, prettyUnit } from '../../calc/api';
@@ -15,7 +15,7 @@ import { uid } from '../../util/id';
 import { InkSurface, type InkSurfaceHandle, type SpecialMode } from '../../features/ink/InkSurface';
 import { ToolButtons } from '../../features/ink/tools';
 import { StrokesLayer, defaultLabels, type LabelFn } from '../../features/ink/render';
-import { usePen, setTool } from '../../features/ink/penStore';
+import { usePen, setTool, penWake } from '../../features/ink/penStore';
 import { dist } from '../../features/ink/geom';
 import { Caption, useFileUrl, saveAs } from './shared';
 import './ink.css';
@@ -222,7 +222,16 @@ export function ImageBlock({ block, page, editable, update, focus, clearFocus, c
   return (
     <figure ref={fig} className={'imgb' + (annotationsActive ? ' annotating' : '') + (statik ? ' static' : '')} tabIndex={statik ? undefined : 0} onPaste={onPaste} {...dropProps} style={{ ['--imgw' as any]: widthPct + '%' }}>
       <div className={'img-frame' + (dragOver ? ' over' : '')}>
-        <div className="img-stage" style={{ aspectRatio: `${IMG_W} / ${Hd}` }} onClick={() => { if (!annotationsActive && !statik) setLight(idx); }}>
+        <div
+          className="img-stage"
+          style={{ aspectRatio: `${IMG_W} / ${Hd}` }}
+          onClick={() => { if (!annotationsActive && !statik) setLight(idx); }}
+          // A pen touching the photo annotates it, with no mode to enter first: open the palette and keep the stroke.
+          onPointerDownCapture={(e) => {
+            if (statik || !editable || annotationsActive || e.pointerType !== 'pen') return;
+            penWake(e.nativeEvent, e.currentTarget, () => setUI({ penActive: true }));
+          }}
+        >
           {url && <img src={url} alt={d.captions?.[cur] || d.caption || 'Photo'} draggable={false} onLoad={(e) => {
             const im = e.currentTarget;
             if (!im.naturalWidth) return;
