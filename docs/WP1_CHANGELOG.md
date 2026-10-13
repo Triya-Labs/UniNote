@@ -71,3 +71,14 @@ WP1 is complete: 16 blockers, 17 defects and photo downscaling. 27 unit tests, t
 Behaviour change worth announcing: a single click on a notebook title in the sidebar now opens the notebook overview (it used to fold the tree; double-click opened). The chevron, Space and the arrow keys fold.
 
 WP2 is complete. Verified: typecheck, 30 unit tests, production build, the headless walk of every page and route at desktop and phone sizes, the keyboard scenario (24 checks) and the runtime scenario for properties, unsourced jump, status meta, cell sources, seal-the-day, sheet toggle, ripple persistence and minutes-from-journal.
+
+---
+
+# WP3 — Getting things out
+
+| # | Item | What the app does now | Where |
+|---|---|---|---|
+| C-2 | Word export and import | Page menu → **Export Word (.docx)**: title, header fields and notebook properties as a key/value table, tags, status line, then every block: headings, lists, checklists (☐/☑ with owner and due), callouts as shaded labelled boxes, code, quotes with their source, numbered equations, calculations as Name/Expression/Result tables (with the working when shown), tables and data logs with units and totals, plots, sketches, diagrams and photos as embedded images with captions, property cards, mirrored blocks, and a numbered reference list at the end. Import: Settings → Backup → **Import Markdown / text / Word…** or any `.docx` dropped on the importer: headings, paragraphs with bold/italic/code, lists, tables (as table blocks) and embedded images (stored as attachments) become a new page. Both libraries load on first use (separate chunks). | `src/features/export/docx.ts`, `raster.ts`, `index.ts` (`exportPageDocx`), `archive.ts` (`importAny`), `PageView.tsx`, `SettingsView.tsx` |
+| C-12 | Mirrors edit in either place | A mirrored table, data log, chemistry or any other block is fully editable inside the mirror and writes to its origin; nested mirrors still show a placeholder. | `src/editor/types.ts` (`BlockCtx.mirror`), `src/blocks/core/misc.tsx` |
+| D-3 | Search over PDF text | The extracted text of every PDF is lowercased once when the palette opens instead of on every keystroke; Library hits use the same cache. (Extraction at import landed in WP1 B-13.) | `src/features/search/engine.ts`, `SearchPalette.tsx` |
+| D-6 | Archive size guards | Vault export warns above 400 MB of attachments and reports a failed zip assembly with advice; restore warns on large archives and explains an out-of-memory open. | `src/features/export/archive.ts` |

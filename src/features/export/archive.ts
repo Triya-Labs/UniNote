@@ -151,7 +151,8 @@ export async function importAny(file: File, notebookId?: ID) {
       throw new Error('Not a UniNote file');
     }
     if (/\.(md|markdown|txt|text)$/.test(name)) return await importMarkdown(file, notebookId);
-    toast('Unsupported file. Use a UniNote archive (.zip), Markdown, plain text or a review file.', { tone: 'warn' });
+    if (name.endsWith('.docx')) { const m = await import('./docx'); return await m.importDocxFile(file, notebookId); }
+    toast('Unsupported file. Use a UniNote archive (.zip), Markdown, plain text, Word (.docx) or a review file.', { tone: 'warn' });
   } catch (e: any) {
     console.error(e);
     toast('Import failed: ' + (e?.message ?? e), { tone: 'err' });

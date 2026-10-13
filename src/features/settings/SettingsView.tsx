@@ -270,8 +270,8 @@ function Backup() {
         }} />
       </div>
       <div className="set-actions">
-        <button className="btn outline" onClick={async () => { const f = await pickFile('.md,.markdown,.txt,.zip,text/markdown,text/plain'); if (f?.[0]) await importAny(f[0]); }}>
-          <Upload size={15} /> Import Markdown / text…
+        <button className="btn outline" onClick={async () => { const f = await pickFile('.md,.markdown,.txt,.zip,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document'); if (f?.[0]) await importAny(f[0]); }}>
+          <Upload size={15} /> Import Markdown / text / Word…
         </button>
         <button className="btn outline" onClick={() => pickAndImportReview()}>
           <Upload size={15} /> Import review file…
