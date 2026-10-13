@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Settings2, Download, LineChart, AlertTriangle, Info } from 'lucide-react';
 import type { BlockProps } from '../../editor/types';
 import type { PlotData, PlotSeries, Page } from '../../types';
@@ -7,7 +7,7 @@ import { Popover, Menu } from '../../ui/Popover';
 import { download, slug } from '../../util/misc';
 import { normaliseUnits, prettyUnit } from '../../calc/api';
 import { linearTicks, logTicks, minuteTicks, fmtTick, fmtLogTick, clockLabel, type Ticks } from './scale';
-import { buildPlot, plottableTables, tableLabel, fmtG, defaultSeries, seriesColor, splitFns, PALETTE, type PlotModel, type Series } from './plotData';
+import { buildPlotFrom, plottableTables, tableLabel, fmtG, defaultSeries, seriesColor, splitFns, PALETTE, type PlotModel, type Series } from './plotData';
 import { isNumericCol } from './model';
 import './data.css';
 
@@ -16,31 +16,47 @@ import './data.css';
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 const reduceMotion = () => document.documentElement.dataset.motion === 'reduce' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-/** Tween a numeric tuple towards its target (subtle rescale animation when data changes). */
-function useTween(target: number[], ms = 300): number[] {
-  const [cur, setCur] = useState(target);
-  const from = useRef(target);
-  const curRef = useRef(target);
-  const key = target.join(',');
-  useEffect(() => {
-    const start = curRef.current;
-    if (start.every((v, i) => v === target[i])) return;
-    if (reduceMotion() || start.some((v) => !Number.isFinite(v))) { curRef.current = target; setCur(target); return; }
-    from.current = start;
+/** Scatter plots draw one marker per point; above this many the markers are thinned (the tooltip still snaps to every row). */
+const MAX_MARKERS = 2000;
+
+/** Subtle rescale animation when the data changes: the SVG is rendered at the new scale straight away and the data
+ *  group is slid from the old scale with a transform on a ref, frame by frame, so React never re-renders per frame.
+ *  `scale` is the final axis domain [x0, x1, y0, y1] in scale space (log10 for log axes); the rest is the plot frame. */
+function useScaleTween(g: React.RefObject<SVGGElement | null>, scale: number[], frame: { X0: number; X1: number; Y0: number; Y1: number }, ms = 300) {
+  const last = useRef<number[] | null>(null); // where the animation currently is (scale space)
+  const key = scale.join(',') + '|' + frame.X0 + ',' + frame.X1 + ',' + frame.Y0 + ',' + frame.Y1;
+  useLayoutEffect(() => {
+    const el = g.current;
+    const from = last.current;
+    last.current = scale;
+    if (!el) return;
+    if (!from || from.every((v, i) => v === scale[i]) || reduceMotion() || from.some((v) => !Number.isFinite(v)) || scale.some((v) => !Number.isFinite(v))) {
+      el.removeAttribute('transform');
+      return;
+    }
+    const W = frame.X1 - frame.X0, Hh = frame.Y1 - frame.Y0;
+    const apply = (c: number[]) => {
+      // Data is drawn for the target domain `scale`; the matrix maps it to where it would sit under the domain `c`.
+      const ax = (scale[1] - scale[0]) / ((c[1] - c[0]) || 1);
+      const bx = frame.X0 + ((scale[0] - c[0]) * W) / ((c[1] - c[0]) || 1) - ax * frame.X0;
+      const ay = (scale[3] - scale[2]) / ((c[3] - c[2]) || 1);
+      const by = frame.Y1 - ((scale[2] - c[2]) * Hh) / ((c[3] - c[2]) || 1) - ay * frame.Y1;
+      el.setAttribute('transform', `matrix(${ax},0,0,${ay},${bx},${by})`);
+    };
+    apply(from);
     const t0 = performance.now();
     let raf = 0;
     const step = (now: number) => {
       const k = Math.min(1, (now - t0) / ms);
       const e = easeOut(k);
-      const v = target.map((t, i) => from.current[i] + (t - from.current[i]) * e);
-      curRef.current = v;
-      setCur(v);
-      if (k < 1) raf = requestAnimationFrame(step);
+      const c = scale.map((t, i) => from[i] + (t - from[i]) * e);
+      last.current = c;
+      if (k < 1) { apply(c); raf = requestAnimationFrame(step); }
+      else { last.current = scale; el.removeAttribute('transform'); }
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return cur;
 }
 
 function useWidth<T extends HTMLElement>() {
@@ -105,14 +121,16 @@ interface ChartProps {
   svgRef?: React.Ref<SVGSVGElement>;
 }
 
-function Chart({ m, d, width, interactive, svgRef }: ChartProps) {
+// memo: a keystroke elsewhere on the page re-renders the block, but the chart only when its model, data or width change.
+const Chart = memo(function Chart({ m, d, width, interactive, svgRef }: ChartProps) {
   const st = useSettings();
   const dec = st.decimal ?? '.';
   const H = d.height ?? (width < 520 ? 240 : 300);
   const target = extent(m, d);
-  const [ax0, ax1, ay0, ay1] = useTween(target);
+  const [ax0, ax1, ay0, ay1] = target;
   const [hx, setHx] = useState<number | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  const dataG = useRef<SVGGElement>(null);
 
   // ticks from the animated domain
   const yT: Ticks = d.yLog ? logTicks(Math.max(ay0, 1e-300), ay1) : linearTicks(ay0, ay1, H < 260 ? 4 : 5, true);
@@ -143,6 +161,7 @@ function Chart({ m, d, width, interactive, svgRef }: ChartProps) {
     const t = T(xT.min, d.xLog) + ((px - X0) / (X1 - X0)) * (T(xT.max, d.xLog) - T(xT.min, d.xLog));
     return d.xLog ? Math.pow(10, t) : t;
   };
+  useScaleTween(dataG, [T(xT.min, d.xLog), T(xT.max, d.xLog), T(yT.min, d.yLog), T(yT.max, d.yLog)], { X0, X1, Y0, Y1 });
 
   const clipId = useMemo(() => 'pc' + Math.random().toString(36).slice(2, 8), []);
   const scatter = d.chart === 'scatter';
@@ -158,6 +177,11 @@ function Chart({ m, d, width, interactive, svgRef }: ChartProps) {
     return p;
   };
   const showMarkers = (s: Series) => !s.fn && (scatter || s.pts.length <= 60);
+  const markerPts = (s: Series) => {
+    if (s.pts.length <= MAX_MARKERS) return s.pts;
+    const step = Math.ceil(s.pts.length / MAX_MARKERS);
+    return s.pts.filter((_, i) => i % step === 0);
+  };
 
   // crosshair: snap to data x for tables, free for functions
   const allX = useMemo(() => {
@@ -243,16 +267,18 @@ function Chart({ m, d, width, interactive, svgRef }: ChartProps) {
         <text className="pl-label" transform={`translate(${narrow ? 11 : 14},${(Y0 + Y1) / 2}) rotate(-90)`} textAnchor="middle">{m.yLabel.length > 48 ? m.yLabel.slice(0, 46) + '…' : m.yLabel}</text>
         {/* data */}
         <g clipPath={`url(#${clipId})`}>
-          {!scatter && m.series.map((s) => (
-            <path key={'p' + s.key} d={pathOf(s)} className="pl-line" style={{ stroke: s.color }} />
-          ))}
-          {m.series.map((s) => showMarkers(s) && (
-            <g key={'m' + s.key} className={'pl-marks' + (scatter ? ' scatter' : '')} style={{ fill: s.color }}>
-              {s.pts.map((p) => Number.isFinite(sy(p.y)) && Number.isFinite(sx(p.x)) && (
-                <path key={p.i} d={markerPath(s.slot, sx(p.x), sy(p.y), scatter ? 4.2 : 3.2)} className="pl-pt" />
-              ))}
-            </g>
-          ))}
+          <g ref={dataG}>
+            {!scatter && m.series.map((s) => (
+              <path key={'p' + s.key} d={pathOf(s)} className="pl-line" style={{ stroke: s.color }} vectorEffect="non-scaling-stroke" />
+            ))}
+            {m.series.map((s) => showMarkers(s) && (
+              <g key={'m' + s.key} className={'pl-marks' + (scatter ? ' scatter' : '')} style={{ fill: s.color }}>
+                {markerPts(s).map((p) => Number.isFinite(sy(p.y)) && Number.isFinite(sx(p.x)) && (
+                  <path key={p.i} d={markerPath(s.slot, sx(p.x), sy(p.y), scatter ? 4.2 : 3.2)} className="pl-pt" />
+                ))}
+              </g>
+            ))}
+          </g>
         </g>
         {/* crosshair */}
         {hover && (
@@ -293,7 +319,7 @@ function Chart({ m, d, width, interactive, svgRef }: ChartProps) {
       )}
     </div>
   );
-}
+});
 
 // ------------------------------------------------------------------ export
 
@@ -555,7 +581,13 @@ function PlotSettings({ d, page, update, anchor, onClose }: { d: PlotData; page:
 export function PlotBlock({ block, page, editable, update, ctx }: BlockProps<PlotData>) {
   const d = block.data;
   const st = useSettings();
-  const m = useMemo(() => buildPlot(d, page, st.decimal ?? '.'), [d, page, st.decimal]);
+  const dec = st.decimal ?? '.';
+  // Memoised on the plot's own data, the table block it reads and the decimal setting — not on the page object,
+  // which changes on every keystroke anywhere on the page.
+  const tables = plottableTables(page);
+  const tb = d.mode === 'table' ? tables.find((b) => b.id === d.tableBlockId) : undefined;
+  const hasTables = tables.length > 0;
+  const m = useMemo(() => buildPlotFrom(d, tb, hasTables, dec), [d, tb, hasTables, dec]);
   const [ref, width] = useWidth<HTMLDivElement>();
   const [setAt, setSetAt] = useState<HTMLElement | null>(null);
   const [expAt, setExpAt] = useState<HTMLElement | null>(null);

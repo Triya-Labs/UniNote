@@ -145,12 +145,17 @@ function mergeReview(target: Page, data: ReviewFile) {
 
 async function openReviewCopy(data: ReviewFile, existing?: Page) {
   const s = useStore.getState();
-  // Sources the page cites, so chips and the reference list work.
-  for (const src of data.sources ?? []) if (!s.sources[src.id]) addSource({ ...src, vaultId: s.vaultId });
-  // Attachments travel inside the file.
+  // Attachments travel inside the file; they get new ids on this device.
   const map = new Map<ID, ID>();
   for (const f of data.files ?? []) {
     try { map.set(f.id, await putFile(dataUrlToBlob(f.dataUrl), f.name)); } catch { /* skip broken file */ }
+  }
+  // Sources the page cites, so chips and the reference list work. Their PDFs point at the re-stored files; the author's
+  // highlight back-links (page and block ids from another vault) are dropped.
+  for (const src of data.sources ?? []) {
+    if (s.sources[src.id]) continue;
+    const fileId = src.fileId ? map.get(src.fileId) : undefined;
+    addSource({ ...src, vaultId: s.vaultId, fileId, highlights: undefined, lastPage: undefined });
   }
   const blocks = map.size ? remapIds(data.page.blocks, map) : data.page.blocks;
   const now = Date.now();

@@ -33,7 +33,7 @@ export interface SearchState {
 
 export interface SearchExtra {
   /** Extracted file text (PDF) and names by file id, loaded asynchronously when the palette opens. */
-  files?: Map<ID, { name: string; text?: string }>;
+  files?: Map<ID, { name: string; text?: string; /** text.toLowerCase(), computed once (multi-MB PDFs are searched per keystroke) */ lower?: string }>;
   decimal?: '.' | ',';
   /** Max number of hits returned (default 400). */
   limit?: number;
@@ -65,6 +65,8 @@ export interface ParsedQuery {
   kinds: { label: string; ids: Set<string> } | null;
   statuses: StatusState[];
   tags: string[];
+  /** Notebook-defined typed properties: prop:Equipment=P-101 (value may be empty: "has a value"). */
+  props: { key: string; value: string }[];
   chips: FilterChip[];
   /** True when the query has page/block filters (not only plain words). */
   filtered: boolean;
@@ -215,7 +217,7 @@ function kindList(state: SearchState) {
 export function parseQuery(raw: string, state: SearchState, decimal: '.' | ',' = '.'): ParsedQuery {
   const q: ParsedQuery = {
     raw, commandsOnly: raw.trimStart().startsWith('>') && !/^\s*>=?\s*[-+.\d]/.test(raw), terms: [], cmps: [], cites: [], is: [], has: [],
-    notebooks: null, years: [], kinds: null, statuses: [], tags: [], chips: [], filtered: false, empty: !raw.trim()
+    notebooks: null, years: [], kinds: null, statuses: [], tags: [], props: [], chips: [], filtered: false, empty: !raw.trim()
   };
   if (q.commandsOnly) return q;
   const toks = tokenize(raw);
@@ -229,7 +231,7 @@ export function parseQuery(raw: string, state: SearchState, decimal: '.' | ',' =
     const lower = s.toLowerCase();
     const rest = toks;
     const after = i + 1;
-    const keyM = !t.quoted || s.includes(':') ? /^(in|kind|status|is|has|tag):(.*)$/is.exec(s) : null;
+    const keyM = !t.quoted || s.includes(':') ? /^(in|kind|status|is|has|tag|prop):(.*)$/is.exec(s) : null;
 
     // quantity comparison
     const cm = !t.quoted ? CMP_RE.exec(s) : null;
@@ -314,6 +316,14 @@ export function parseQuery(raw: string, state: SearchState, decimal: '.' | ',' =
         if (v) { q.tags.push(v); q.chips.push({ key: 'tag', label: '#' + v, ok: true }); }
         continue;
       }
+      if (key === 'prop') {
+        // prop:Equipment=P-101 · prop:"Sample ID"=S-12 · prop:Status (any value)
+        const pm = /^([^=]+)=(.*)$/.exec(val);
+        const k = (pm?.[1] ?? val).trim().toLowerCase();
+        const v = (pm?.[2] ?? '').trim().toLowerCase();
+        if (k) { q.props.push({ key: k, value: v }); q.chips.push({ key: 'prop', label: v ? `${k} = ${v}` : k, ok: true }); }
+        continue;
+      }
     }
 
     if (!t.quoted && s.startsWith('#') && s.length > 1) {
@@ -343,7 +353,7 @@ export function parseQuery(raw: string, state: SearchState, decimal: '.' | ',' =
     if (lower) q.terms.push(t.quoted ? lower : lower);
   }
 
-  q.filtered = !!(q.cmps.length || q.cites.length || q.is.length || q.has.length || q.notebooks || q.years.length || q.kinds || q.statuses.length || q.tags.length);
+  q.filtered = !!(q.cmps.length || q.cites.length || q.is.length || q.has.length || q.notebooks || q.years.length || q.kinds || q.statuses.length || q.tags.length || q.props.length);
   return q;
 }
 
@@ -505,6 +515,7 @@ function indexPage(p: Page, decimal: '.' | ','): PageIdx {
     for (const s of b.sources ?? []) cites.add(s.sourceId);
     if (d.sourceId) cites.add(d.sourceId);
     if (d.lineSources) for (const arr of Object.values(d.lineSources) as any[]) for (const r of arr ?? []) cites.add(r.sourceId);
+    if (d.cellSources) for (const row of Object.values(d.cellSources) as any[]) for (const arr of Object.values(row ?? {}) as any[]) for (const r of arr ?? []) cites.add(r.sourceId);
     const json = JSON.stringify(d);
     if (json.includes('@[')) { CITE_RE.lastIndex = 0; let m; while ((m = CITE_RE.exec(json))) cites.add(m[1]); }
     if (/\[\[[^\]]+\]\]|\(\([a-z0-9]{6,}\)\)/.test(json)) hasTypes.add('link');
@@ -562,7 +573,7 @@ function blockHasTerm(b: BlockIdx, m: TermM, files?: SearchExtra['files']): bool
     const f = files.get(b.fileId);
     if (f) {
       if (m.forms.some((x) => f.name.toLowerCase().includes(x))) return true;
-      if (f.text && m.forms.some((x) => f.text!.toLowerCase().includes(x))) return true;
+      if (f.text) { const low = f.lower ?? (f.lower = f.text.toLowerCase()); if (m.forms.some((x) => low.includes(x))) return true; }
     }
   }
   return false;
@@ -714,6 +725,14 @@ export function search(query: string | ParsedQuery, state: SearchState, extra: S
       if (!q.years.some((y) => ys.includes(y))) continue;
     }
     let pageOk = true;
+    if (q.props.length) {
+      const defs = state.notebooks[p.notebookId]?.properties ?? [];
+      pageOk = q.props.every((pp) => {
+        const def = defs.find((d) => d.key.toLowerCase() === pp.key || d.label.toLowerCase() === pp.key);
+        const val = (p.props?.[def?.key ?? pp.key] ?? '').toLowerCase();
+        return pp.value ? val.includes(pp.value) : !!val;
+      });
+    }
     for (const f of q.is) {
       if (f.what === 'pinned' && !p.pinned) pageOk = false;
       if (f.what === 'sealed' && !p.sealed) pageOk = false;
@@ -866,8 +885,10 @@ export function search(query: string | ParsedQuery, state: SearchState, extra: S
     for (const src of Object.values(state.sources)) {
       if (src.vaultId !== state.vaultId) continue;
       const base = [src.identifier, src.title, src.authors, src.year, src.publisher, src.summary, src.instrument].filter(Boolean).join(' · ');
-      const pdf = src.fileId ? extra.files?.get(src.fileId)?.text ?? '' : '';
-      const hay = (base + ' ' + pdf).toLowerCase();
+      const fe = src.fileId ? extra.files?.get(src.fileId) : undefined;
+      const pdf = fe?.text ?? '';
+      const pdfLow = fe?.text ? (fe.lower ?? (fe.lower = fe.text.toLowerCase())) : '';
+      const hay = base.toLowerCase() + ' ' + pdfLow;
       if (!tms.every((m) => m.forms.some((f) => hay.includes(f)))) continue;
       const inBase = tms.every((m) => m.forms.some((f) => base.toLowerCase().includes(f)));
       const sn = makeSnippet(inBase ? base : base + ' — ' + pdf.replace(/\s+/g, ' '), allForms, false);

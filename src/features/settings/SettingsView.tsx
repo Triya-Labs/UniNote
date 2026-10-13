@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Settings, SlidersHorizontal, Palette, PenTool, Archive, HardDrive, RefreshCw, KeyRound, Library as Vaults, Info, AlertOctagon,
-  Download, Upload, CheckCircle2, AlertTriangle, ShieldCheck, Shield, CloudOff, Cloud, Loader2, Split, QrCode, Lock,
-  Keyboard, Check, Plus, ArrowLeftRight, Trash2, FlaskConical
+  Settings, SlidersHorizontal, Palette, PenTool, Archive, HardDrive, KeyRound, Library as Vaults, Info, AlertOctagon,
+  Download, Upload, CheckCircle2, AlertTriangle, ShieldCheck, Shield, Loader2, Lock,
+  Keyboard, Check, Plus, ArrowLeftRight, Trash2, Scale, ExternalLink
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   useStore, useSettings, updateSettings, requestPersist, refreshStorage, toast, setUI, vaultNotebooks, createVault,
-  switchVault, vault as currentVault
+  switchVault, vault as currentVault, emptyTrash, purgeOrphanFiles
 } from '../../store';
 import { db } from '../../db';
 import { exportVault, importArchive, importAny, pickAndImportReview, pickFile } from '../export';
@@ -15,9 +15,10 @@ import { renameVault } from '../../store';
 import { ask, confirmDialog } from '../../ui/Dialogs';
 import { fmtBytes } from '../../util/misc';
 import { longDate, relTime } from '../../util/dates';
-import { uid } from '../../util/id';
 import type { ID, PaperStyle, ThemeName } from '../../types';
 import { LOCK_AFTER_KEY, readLockAfter } from './LockScreen';
+import { hashPin, verifyPin, PIN_LEN_KEY } from './pin';
+import { LICENCES } from './licences';
 import './settings.css';
 
 const SECTIONS: { id: string; label: string; icon: any }[] = [
@@ -26,7 +27,6 @@ const SECTIONS: { id: string; label: string; icon: any }[] = [
   { id: 'pen', label: 'Pen', icon: PenTool },
   { id: 'backup', label: 'Backup & export', icon: Archive },
   { id: 'storage', label: 'Storage', icon: HardDrive },
-  { id: 'sync', label: 'Sync', icon: RefreshCw },
   { id: 'lock', label: 'App lock', icon: KeyRound },
   { id: 'vaults', label: 'Vaults', icon: Vaults },
   { id: 'about', label: 'About', icon: Info },
@@ -86,7 +86,6 @@ export function SettingsView() {
           <Pen />
           <Backup />
           <Storage />
-          <Sync />
           <AppLock />
           <VaultsSection />
           <About />
@@ -271,8 +270,8 @@ function Backup() {
         }} />
       </div>
       <div className="set-actions">
-        <button className="btn outline" onClick={async () => { const f = await pickFile('.md,.markdown,.txt,.zip,text/markdown,text/plain'); if (f?.[0]) await importAny(f[0]); }}>
-          <Upload size={15} /> Import Markdown / text…
+        <button className="btn outline" onClick={async () => { const f = await pickFile('.md,.markdown,.txt,.zip,.docx,.xlsx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); if (f?.[0]) await importAny(f[0]); }}>
+          <Upload size={15} /> Import Markdown / text / Word / Excel…
         </button>
         <button className="btn outline" onClick={() => pickAndImportReview()}>
           <Upload size={15} /> Import review file…
@@ -305,12 +304,31 @@ function fileIdsOf(blocks: any[]): ID[] {
   return out;
 }
 
+interface Breakdown { files: number; fileBytes: number; snapshots: number; revisions: number; historyBytes: number; trashed: number }
+
 function Storage() {
   const storage = useStore((s) => s.storage);
   const { pages, vaultId } = useStore(useShallow((s) => ({ pages: s.pages, vaultId: s.vaultId })));
   const notebooks = useStore(useShallow((s) => vaultNotebooks(s)));
   const [sizes, setSizes] = useState<Map<ID, number> | null>(null);
+  const [bd, setBd] = useState<Breakdown | null>(null);
+  const [busy, setBusy] = useState('');
   useEffect(() => { refreshStorage(); }, []);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const ids = Object.values(pages).filter((p) => p.vaultId === vaultId).map((p) => p.id);
+      const trashed = Object.values(pages).filter((p) => p.vaultId === vaultId && p.trashed).length;
+      const fs = await db.files.where('vaultId').equals(vaultId).toArray();
+      const snaps = ids.length ? await db.snapshots.where('pageId').anyOf(ids).toArray() : [];
+      const revs = ids.length ? await db.revisions.where('pageId').anyOf(ids).toArray() : [];
+      let historyBytes = 0;
+      for (const x of [...snaps, ...revs]) historyBytes += JSON.stringify(x.blocks).length;
+      if (alive) setBd({ files: fs.length, fileBytes: fs.reduce((n, f) => n + f.size, 0), snapshots: snaps.length, revisions: revs.length, historyBytes, trashed });
+    })().catch(() => { if (alive) setBd(null); });
+    return () => { alive = false; };
+  }, [pages, vaultId, tick]);
   useEffect(() => {
     let alive = true;
     db.files.where('vaultId').equals(vaultId).toArray().then((fs) => {
@@ -348,6 +366,25 @@ function Storage() {
           </button>
         )}
       </Row>
+      <div className="set-sub-h">What takes the space</div>
+      <div className="set-table">
+        <div className="set-tr"><span className="grow">Attachments (photos, PDFs, audio)</span><span className="tnum xs muted">{bd ? `${bd.files} ${bd.files === 1 ? 'file' : 'files'}` : '…'}</span><span className="tnum xs set-tr-size">{bd ? fmtBytes(bd.fileBytes) : '…'}</span></div>
+        <div className="set-tr"><span className="grow">History (snapshots and issued revisions)</span><span className="tnum xs muted">{bd ? `${bd.snapshots} + ${bd.revisions}` : '…'}</span><span className="tnum xs set-tr-size">{bd ? fmtBytes(bd.historyBytes) : '…'}</span></div>
+        <div className="set-tr"><span className="grow">Pages in the trash</span><span className="tnum xs muted">{bd ? bd.trashed : '…'}</span><span className="tnum xs set-tr-size" /></div>
+      </div>
+      <div className="set-actions">
+        <button className="btn outline" disabled={!bd || !bd.trashed || busy === 'trash'} onClick={async () => {
+          const ok = await confirmDialog({ title: 'Empty the trash?', message: `${bd?.trashed ?? 0} trashed ${bd?.trashed === 1 ? 'page' : 'pages'} and their history will be deleted for good. Attachments no page uses any more are removed too.`, confirm: 'Empty trash', danger: true });
+          if (!ok) return;
+          setBusy('trash');
+          try { const r = await emptyTrash(); toast(`Deleted ${r.pages} ${r.pages === 1 ? 'page' : 'pages'}, freed ${fmtBytes(r.bytes)}`); } finally { setBusy(''); setTick((t) => t + 1); }
+        }}><Trash2 size={14} /> Empty trash…</button>
+        <button className="btn outline" disabled={busy === 'orphans'} onClick={async () => {
+          setBusy('orphans');
+          try { const bytes = await purgeOrphanFiles(); toast(bytes ? `Removed unused attachments, freed ${fmtBytes(bytes)}` : 'No unused attachments'); } finally { setBusy(''); setTick((t) => t + 1); }
+        }}>Remove unused attachments</button>
+      </div>
+      <p className="xs muted">History keeps every snapshot from the last hour, one per hour for a day, then one per day, up to 200 per page. Issued revisions are always kept.</p>
       <div className="set-sub-h">Per notebook</div>
       <div className="set-table">
         {notebooks.map((n) => (
@@ -362,132 +399,6 @@ function Storage() {
   );
 }
 
-// ------------------------------------------------------------------ Sync (prototype preview, nothing is transmitted)
-
-interface SyncPrefs { on: boolean; notebooks: ID[]; token: string; large: Record<ID, 'all' | 'demand'> }
-const SYNC_KEY = 'uninote.sync.preview';
-function readSync(): SyncPrefs {
-  try { const v = JSON.parse(localStorage.getItem(SYNC_KEY) ?? 'null'); if (v) return v; } catch { /* ignore */ }
-  return { on: false, notebooks: [], token: '', large: {} };
-}
-const newToken = () => uid(20).toUpperCase();
-
-const SYNC_STATES = [
-  { icon: CheckCircle2, tone: 'green', state: 'Saved on this device', mean: 'Sync is off. Everything is stored locally.', todo: 'Nothing. Consider a backup.' },
-  { icon: Cloud, tone: 'green', state: 'Up to date', mean: 'This device and the cloud match.', todo: 'Nothing.' },
-  { icon: Loader2, tone: 'amber', state: '12 changes waiting', mean: 'Offline or mid-sync. Changes are safe locally.', todo: 'Nothing. They send when a connection returns.' },
-  { icon: Split, tone: 'red', state: 'Needs your decision', mean: 'The same block was changed on two devices.', todo: 'Open the conflict and choose.' },
-  { icon: AlertTriangle, tone: 'amber', state: 'Storage at risk', mean: 'The device may clear the app’s data, or space is low.', todo: 'Install the app, free space, or back up now.' }
-];
-
-function Sync() {
-  const [p, setP] = useState<SyncPrefs>(readSync);
-  const notebooks = useStore(useShallow((s) => vaultNotebooks(s)));
-  const save = (np: SyncPrefs) => { setP(np); try { localStorage.setItem(SYNC_KEY, JSON.stringify(np)); } catch { /* ignore */ } };
-  const turn = (on: boolean) => save({ ...p, on, token: on && !p.token ? newToken() : p.token, notebooks: on && !p.notebooks.length ? notebooks.filter((n) => !n.system).map((n) => n.id) : p.notebooks });
-  return (
-    <Section id="sync" title="Sync" icon={RefreshCw} lede={<><span className="chip violet"><FlaskConical size={11} /> Prototype preview</span> This section shows how sync will work. In this version nothing is transmitted — every note stays on this device.</>}>
-      <Row label="Sync between my devices" hint="Opt-in, per notebook. The cloud is only a courier; turning sync off later leaves full copies on each device.">
-        <Switch on={p.on} onChange={turn} label="Sync" />
-      </Row>
-      {!p.on ? (
-        <div className="set-sync-off"><CloudOff size={16} /> <span className="small">Sync is off — the status strip shows <b>Saved on this device</b>.</span></div>
-      ) : (
-        <div className="set-sync">
-          <div className="set-sub-h">Notebooks to include</div>
-          <div className="set-nb-list">
-            {notebooks.map((n) => {
-              const on = p.notebooks.includes(n.id);
-              return (
-                <div key={n.id} className="set-nb">
-                  <label className="set-nb-l">
-                    <input type="checkbox" checked={on} onChange={() => save({ ...p, notebooks: on ? p.notebooks.filter((x) => x !== n.id) : [...p.notebooks, n.id] })} />
-                    <span className="ellipsis">{n.icon} {n.title}</span>
-                  </label>
-                  {on && (
-                    <select className="select set-nb-sel" value={p.large[n.id] ?? 'all'} onChange={(e) => save({ ...p, large: { ...p.large, [n.id]: e.target.value as 'all' | 'demand' } })} aria-label="Large files">
-                      <option value="all">Attachments on every device</option>
-                      <option value="demand">Fetch attachments on demand</option>
-                    </select>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="set-pair">
-            <div className="set-qr-wrap">
-              <QR token={p.token || 'UNINOTE'} />
-              <span className="chip violet set-qr-badge">Placeholder</span>
-            </div>
-            <div className="set-pair-t">
-              <div className="set-sub-h" style={{ marginTop: 0 }}><QrCode size={13} /> Add a second device</div>
-              <p className="small" style={{ margin: '0 0 8px' }}>Open UniNote on the other device, choose <b>Settings → Sync → Join</b> and scan this code. No password to type.</p>
-              <div className="set-token mono tnum">{(p.token || '').match(/.{1,5}/g)?.join('-')}</div>
-              <button className="btn sm" onClick={() => save({ ...p, token: newToken() })}><RefreshCw size={12} /> New pairing code</button>
-              <div className="set-warn small"><KeyRound size={15} /> <span><b>You hold the key.</b> Sync contents are unreadable to the service. A lost key cannot be recovered — keep a backup.</span></div>
-            </div>
-          </div>
-
-          <div className="set-sub-h">What the status strip will show</div>
-          <div className="set-states">
-            {SYNC_STATES.map((s) => {
-              const Icon = s.icon;
-              return (
-                <div key={s.state} className="set-state">
-                  <span className={'st-pill ' + s.tone}><Icon size={13} /> {s.state}</span>
-                  <span className="small">{s.mean}</span>
-                  <span className="xs muted">{s.todo}</span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="set-sub-h">Conflicts</div>
-          <ul className="set-bullets small">
-            <li>Edits to different blocks merge on their own.</li>
-            <li>Edits to the same block show both versions side by side; you choose, and the other version stays in History.</li>
-            <li>Numbers get extra care: if two devices changed the same quantity, the app always asks — even when the text around it would merge cleanly.</li>
-            <li>Nothing is ever resolved silently.</li>
-          </ul>
-        </div>
-      )}
-    </Section>
-  );
-}
-
-/** A real-looking QR-style SVG drawn from a token (placeholder — it encodes nothing). */
-function QR({ token }: { token: string }) {
-  const n = 29;
-  const cells = useMemo(() => {
-    let seed = 0;
-    for (const c of token) seed = (seed * 31 + c.charCodeAt(0)) >>> 0;
-    const rnd = () => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed / 4294967296; };
-    const g: number[][] = Array.from({ length: n }, () => Array(n).fill(-1));
-    const finder = (r0: number, c0: number) => {
-      for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
-        const rr = r0 + r, cc = c0 + c;
-        if (rr < 0 || cc < 0 || rr >= n || cc >= n) continue;
-        const ring = Math.max(Math.abs(r - 3), Math.abs(c - 3));
-        g[rr][cc] = r < 0 || c < 0 || r > 6 || c > 6 ? 0 : ring === 3 || ring <= 1 ? 1 : 0;
-      }
-    };
-    finder(0, 0); finder(0, n - 7); finder(n - 7, 0);
-    for (let i = 8; i < n - 8; i++) { g[6][i] = i % 2 ? 0 : 1; g[i][6] = i % 2 ? 0 : 1; }
-    for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) { const ring = Math.max(Math.abs(r), Math.abs(c)); g[22 + r][22 + c] = ring === 1 ? 0 : 1; }
-    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (g[r][c] < 0) g[r][c] = rnd() < 0.48 ? 1 : 0;
-    return g;
-  }, [token]);
-  let d = '';
-  cells.forEach((row, r) => row.forEach((v, c) => { if (v) d += `M${c} ${r}h1v1h-1z`; }));
-  return (
-    <svg className="set-qr" viewBox={`-2 -2 ${n + 4} ${n + 4}`} role="img" aria-label="Pairing code (placeholder)">
-      <rect x={-2} y={-2} width={n + 4} height={n + 4} fill="#fff" rx={1.5} />
-      <path d={d} fill="#111" shapeRendering="crispEdges" />
-    </svg>
-  );
-}
-
 // ------------------------------------------------------------------ App lock
 
 function AppLock() {
@@ -498,20 +409,26 @@ function AppLock() {
   const [after, setAfterS] = useState(readLockAfter);
   const setAfter = (v: number) => { setAfterS(v); try { localStorage.setItem(LOCK_AFTER_KEY, String(v)); } catch { /* ignore */ } };
   const valid = /^\d{4,8}$/.test(pin) && pin === pin2;
+  const vaultId = useStore((s) => s.vaultId);
   const verify = async () => {
     if (!st.lockPin) return true;
     const cur = await ask({ title: 'Current PIN', label: 'Enter the current PIN', placeholder: '••••' });
     if (cur == null) return false;
-    if (cur !== st.lockPin) { toast('That PIN is not right', { tone: 'err' }); return false; }
+    if (!(await verifyPin(cur, st.lockPin))) { toast('That PIN is not right', { tone: 'err' }); return false; }
     return true;
   };
+  const savePin = async () => {
+    const hashed = await hashPin(pin);
+    try { localStorage.setItem(PIN_LEN_KEY + ':' + vaultId, String(pin.length)); } catch { /* ignore */ }
+    updateSettings({ lockPin: hashed });
+  };
   return (
-    <Section id="lock" title="App lock" icon={KeyRound} lede="An optional PIN for shared or site devices. It is asked for when the app opens and after it has been in the background for a while. It keeps casual eyes out; it does not encrypt the notes on the device.">
+    <Section id="lock" title="App lock" icon={KeyRound} lede="An optional PIN for shared or site devices. It is asked for when the app opens and after it has been in the background for a while. It keeps casual eyes out; it does not encrypt the notes on the device. The PIN is stored as a salted hash and never included in backups.">
       <Row label="PIN" hint={st.lockPin ? 'A PIN is set.' : 'No PIN — the app opens straight to your notes.'}>
         {st.lockPin ? <span className="chip green"><Lock size={11} /> On</span> : <span className="chip">Off</span>}
       </Row>
       {editing ? (
-        <form className="set-pin" onSubmit={(e) => { e.preventDefault(); if (!valid) return; updateSettings({ lockPin: pin }); setEditing(false); setPin(''); setPin2(''); toast('PIN set. The app will ask for it when it opens.'); }}>
+        <form className="set-pin" onSubmit={async (e) => { e.preventDefault(); if (!valid) return; await savePin(); setEditing(false); setPin(''); setPin2(''); toast('PIN set. The app will ask for it when it opens.'); }}>
           <input className="input tnum" type="password" inputMode="numeric" autoComplete="new-password" placeholder="New PIN (4–8 digits)" value={pin} maxLength={8} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} autoFocus />
           <input className="input tnum" type="password" inputMode="numeric" autoComplete="new-password" placeholder="Repeat PIN" value={pin2} maxLength={8} onChange={(e) => setPin2(e.target.value.replace(/\D/g, ''))} />
           <button className="btn primary" disabled={!valid}>Save PIN</button>
@@ -599,6 +516,19 @@ function About() {
       <div className="set-actions">
         <button className="btn outline" onClick={() => setUI({ shortcutsOpen: true })}><Keyboard size={14} /> Keyboard shortcuts</button>
       </div>
+      <details className="set-licences">
+        <summary className="small"><Scale size={13} /> Open-source licences</summary>
+        <p className="xs muted">UniNote is built with these components. Their licences are reproduced in the source repository.</p>
+        <div className="set-table">
+          {LICENCES.map((l) => (
+            <div key={l.name} className="set-tr">
+              <span className="grow ellipsis">{l.name}</span>
+              <span className="xs muted">{l.licence}</span>
+              <a className="btn icon sm" href={l.url} target="_blank" rel="noopener noreferrer" aria-label={`${l.name} website`}><ExternalLink size={12} /></a>
+            </div>
+          ))}
+        </div>
+      </details>
     </Section>
   );
 }
@@ -614,7 +544,7 @@ function Danger() {
     try { db.close(); } catch { /* ignore */ }
     const req = indexedDB.deleteDatabase('uninote');
     const done = () => {
-      try { Object.keys(localStorage).filter((k) => k.startsWith('uninote')).forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
+      try { Object.keys(localStorage).filter((k) => /^(uninote|lib\.|nb-open:|install-dismissed)/.test(k)).forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
       location.reload();
     };
     req.onsuccess = done;

@@ -12,7 +12,7 @@ import { pickSource } from '../../features/sources/SourcePicker';
 import { useStore, putPage, patchBlock, insertBlock, removeBlock, moveBlockBy, toast, openPage, settings } from '../../store';
 import { focusBlock } from '../../editor/focus';
 import {
-  usePageEval, tokenizeLine, unitOptions, isUnit, type CalcLine, type PageCalc, type RefUse, vaultPagesOf
+  usePageEval, tokenizeLine, unitOptions, isUnit, nameText, type CalcLine, type PageCalc, type RefUse, vaultPagesOf
 } from '../../calc/engine';
 import { prettyUnit } from '../../calc/api';
 import { onCalcLineFlash } from '../../calc/events';
@@ -31,6 +31,17 @@ function UnitText({ u }: { u?: string }) {
 }
 
 const normTyped = (s: string) => prettyUnit(s.replace(/\s+/g, ' ').trim()).replace(/[\s·]/g, '');
+const OP_WORDS: Record<string, string> = { '<': 'less than', '<=': 'at most', '>': 'greater than', '>=': 'at least', '==': 'equal to', '=': 'equal to', '!=': 'not equal to', '≤': 'at most', '≥': 'at least', '≠': 'not equal to' };
+/** Plain words for a calc row, read by screen readers: "F_y equals 2.91 mm", "delta less than limit: OK". */
+function rowLabel(l: CalcLine): string {
+  const name = l.name ? nameText(l.name) : '';
+  const head = name || l.body || l.raw;
+  if (l.error) return `${head}: error, ${l.error}`;
+  if (l.blockedBy) return `${head}: depends on an error in ${nameText(l.blockedBy)}`;
+  if (l.kind === 'check' && l.check) return `${name ? name + ': ' : 'check: '}${l.check.lhs} ${OP_WORDS[l.check.op] ?? l.check.op} ${l.check.rhs}: ${l.check.ok ? 'OK' : 'NOT OK'}`;
+  const val = l.display ?? '';
+  return `${head} equals ${val}${l.frozen != null ? ' (frozen)' : ''}${l.comment ? ', ' + l.comment : ''}`;
+}
 const lineKey = (l: CalcLine) => l.name ?? `${l.kind}:${(l.body ?? '').replace(/\s+/g, '')}`;
 /** What counts as a changed result: the value itself (not its display unit or precision), errors, check outcome. */
 const resultSig = (l: CalcLine) =>
@@ -85,7 +96,7 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
   const prev = useRef<Map<string, string> | null>(null);
   const prevRaw = useRef<Map<string, string>>(new Map());
   const [flash, setFlash] = useState<Record<string, number>>({});
-  const [dots, setDots] = useState<Set<string>>(() => new Set());
+  const [dots, setDots] = useState<Set<string>>(() => new Set(Object.keys(d.ripple ?? {})));
   useEffect(() => {
     const cur = new Map<string, string>();
     const raw = new Map<string, string>();
@@ -98,12 +109,17 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
     const changed = [...cur].filter(([k, v]) => p.has(k) && p.get(k) !== v).map(([k]) => k);
     if (!changed.length) return;
     setFlash((f) => { const n = { ...f }; for (const k of changed) n[k] = (n[k] ?? 0) + 1; return n; });
-    // Dots mark the ripple: results that changed although their own line was not edited.
+    // Dots mark the ripple: results that changed although their own line was not edited. They persist in the block
+    // (CalcData.ripple) until the page is issued, so navigating away does not lose them (spec §6.1).
     const ripple = changed.filter((k) => pr.get(k) === raw.get(k));
     if (ripple.length) setDots((s) => new Set([...s, ...ripple]));
+    if (!ripple.length || !editable || useStore.getState().tab !== 'writer') return;
     const pg = useStore.getState().pages[page.id];
     const blk = pg?.blocks.find((b) => b.id === block.id);
-    if (editable && pg && pg.statusLog.length > 0 && blk && !blk.changed) patchBlock(page.id, block.id, { changed: true });
+    if (!pg || !blk) return;
+    const rip = { ...(blk.data.ripple ?? {}) };
+    ripple.forEach((k) => { rip[k] = true; });
+    patchBlock(page.id, block.id, { data: { ...blk.data, ripple: rip }, ...(pg.statusLog.length > 0 && !blk.changed ? { changed: true } : {}) }, { touch: false });
   }, [lines]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const wasChanged = useRef(block.changed);
@@ -111,6 +127,8 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
     if (wasChanged.current && !block.changed) setDots(new Set());
     wasChanged.current = block.changed;
   }, [block.changed]);
+  // Issuing the page clears CalcData.ripple (store.setStatus); mirror that here.
+  useEffect(() => { if (!d.ripple) setDots((s) => (s.size ? new Set() : s)); }, [d.ripple]);
 
   // ---------------------------------------------------------------- highlight a line on request
   const [hl, setHl] = useState<string | null>(null);
@@ -129,9 +147,9 @@ export function CalcBlock({ block, page, editable, update, focus, clearFocus, ct
     for (const l of lines) for (const r of l.refs) {
       if (r.pageId && r.display && !r.error && !d.refs?.[r.key]) missing[r.key] = { pageId: r.pageId, value: r.display, si: r.si };
     }
-    if (Object.keys(missing).length) {
+    if (Object.keys(missing).length && useStore.getState().tab === 'writer') {
       const blk = useStore.getState().pages[page.id]?.blocks.find((b) => b.id === block.id);
-      if (blk) patchBlock(page.id, block.id, { data: { ...blk.data, refs: { ...(blk.data.refs ?? {}), ...missing } } });
+      if (blk) patchBlock(page.id, block.id, { data: { ...blk.data, refs: { ...(blk.data.refs ?? {}), ...missing } } }, { touch: false });
     }
   }, [lines]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -273,7 +291,7 @@ const CalcRow = memo(function CalcRow({ l, data, working, editable, isStatic, ca
 
   return (
     <>
-      <div className={cls} onClick={(e) => { if (!(e.target as HTMLElement).closest('button,a')) onEdit(); }} role="row">
+      <div className={cls} onClick={(e) => { if (!(e.target as HTMLElement).closest('button,a')) onEdit(); }} role="row" aria-label={rowLabel(l)}>
         {l.kind === 'check' ? (
           <div className="cx-checkexpr" role="cell">
             {l.name && <><TeX tex={l.lhsTex!} /><span className="cx-eqs">=</span></>}
@@ -340,6 +358,7 @@ function Extras({ l, onAcceptRef }: { l: CalcLine; onAcceptRef: (r: RefUse) => v
   }
   if (l.redefines) items.push(<span key="rd" className="chip amber" title="This name was already defined above; from here on the new value is used"><Info size={11} /> redefines {l.name}</span>);
   if (l.tag) items.push(<span key="tg" className="chip violet cx-tag" title="Temperature difference">{l.tag}</span>);
+  if (l.warn && !l.error) items.push(<span key="wn" className="cx-warn" title={l.warn}><Info size={11} /> <span>{l.warn}</span></span>);
   if (l.comment) items.push(<span key="cm" className="cx-trail">{l.comment}</span>);
   return items.length ? <span className="cx-extras">{items}</span> : null;
 }

@@ -2,15 +2,17 @@
 // Keyboard: arrows move · Shift+arrows extend · Enter/F2 edit · type to replace · Tab/Shift+Tab across ·
 // Enter moves down (Data log: across, then records a new reading) · Esc cancels · Del clears · Ctrl+C/X/V.
 import {
-  forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent as RKE
 } from 'react';
 import {
   Plus, ArrowLeft, ArrowRight, ArrowUpNarrowWide, ArrowDownWideNarrow, Trash2, SquareFunction, ArrowUp, ArrowDown,
-  Copy, Type, Hash, Calendar, Clock, List, AlertTriangle
-} from 'lucide-react';
+  Copy, Type, Hash, Calendar, Clock, List, AlertTriangle, BookMarked } from 'lucide-react';
 import type { ColumnType, ID, TableColumn, TableData } from '../../types';
 import { useSettings, toast } from '../../store';
+import { pickSource } from '../../features/sources/SourcePicker';
+import { SourceChip } from '../../features/sources/SourceChip';
+import type { SourceRef } from '../../types';
 import { Menu, Popover, type MenuEntry } from '../../ui/Popover';
 import { uid } from '../../util/id';
 import { math, normaliseUnits, parseQuantity, prettyUnit, fmtNum } from '../../calc/api';
@@ -82,7 +84,8 @@ function normaliseFor(col: TableColumn, text: string, decimal: Decimal): { value
   }
 }
 
-export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, editable, isStatic, update, mode, sigFigs, onRecord }, ref) {
+// memo: the grid re-renders only when its own block data (or the editing flags) change, not on every page edit.
+export const Grid = memo(forwardRef<GridHandle, GridProps>(function Grid({ data, editable, isStatic, update, mode, sigFigs, onRecord }, ref) {
   const st = useSettings();
   const decimal: Decimal = st.decimal ?? '.';
   const sig = sigFigs ?? st.sigFigs ?? 4;
@@ -431,19 +434,26 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, edit
         const vals = data.map((r) => r[j] ?? '');
         const type = inferType(vals, dec);
         const h = hasHeader ? parseHeader(first[j] ?? '') : null;
-        const keepType = old && !hasHeader && (old.type === 'text' || old.type === type || (old.type === 'choice' && type === 'text'));
+        const byName = h ? d.columns.find((c) => c.name === h.name) : undefined;
+        const src = byName ?? old;
+        const keepType = src && (src.type === 'formula' || (!hasHeader && (src.type === 'text' || src.type === type || (src.type === 'choice' && type === 'text'))) || (byName && byName.type === type));
         columns.push({
-          id: old?.id ?? uid(),
-          name: h?.name || old?.name || `Column ${j + 1}`,
-          type: keepType ? old!.type : type,
-          unit: h?.unit ?? (old && keepType ? old.unit : undefined),
-          width: old?.width,
-          options: old?.options
+          id: src?.id ?? uid(),
+          name: h?.name || src?.name || `Column ${j + 1}`,
+          type: keepType ? src!.type : type,
+          unit: h?.unit ?? (src && keepType ? src.unit : undefined),
+          width: src?.width,
+          options: src?.options,
+          formula: src?.type === 'formula' ? src.formula : undefined,
+          total: src?.total
         });
       }
+      // Formula columns the paste does not cover stay (they are derived from the others).
+      for (const c of d.columns) if (c.type === 'formula' && !columns.some((x) => x.id === c.id)) columns.push({ ...c });
       const newRows = data.map((r) => {
         const cells: Record<ID, string> = {};
         columns.forEach((col, j) => {
+          if (col.type === 'formula') return;
           const v = (r[j] ?? '').trim();
           if (!v) return;
           cells[col.id] = col.type === 'number' ? (parseNumber(v, dec) ?? v) : col.type === 'time' ? normTime(v) : col.type === 'date' ? normDate(v) : v;
@@ -713,6 +723,11 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, edit
                       }}
                       title={out.error ?? (out.invalid ? `Not a valid ${col.type}` : undefined)}
                     >
+                      {!editing && data.cellSources?.[rows[r].id]?.[col.id]?.length ? (
+                        <span className="dg-src" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+                          {data.cellSources[rows[r].id][col.id].map((ref: SourceRef, k: number) => <SourceChip key={k} sourceId={ref.sourceId} locator={ref.locator} />)}
+                        </span>
+                      ) : null}
                       {editing ? (
                         <CellEditor
                           key={edit.token}
@@ -826,6 +841,28 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, edit
             { label: 'Insert row below', icon: ArrowDown, onSelect: () => addRow(rowMenu.r + 1) },
             { label: 'Duplicate row', icon: Copy, onSelect: () => addRow(rowMenu.r + 1, { ...rows[rowMenu.r].cells }) },
             '-',
+            // "Says who?" for one value (spec §6.2: a source chip follows any table cell).
+            ...((): MenuEntry[] => {
+              const cell = sel && sel.r === rowMenu.r ? sel : null;
+              const colId = cell ? cols[cell.c]?.id : undefined;
+              const rowId = rows[rowMenu.r]?.id;
+              const has = !!(colId && rowId && data.cellSources?.[rowId]?.[colId]?.length);
+              return [
+                {
+                  label: cell ? `Source for “${cols[cell.c]?.name}” in this row…` : 'Source for a cell… (select a cell first)', icon: BookMarked, disabled: !cell,
+                  onSelect: async () => {
+                    if (!cell || !colId || !rowId) return;
+                    const r = await pickSource(rowMenu.el);
+                    if (r) update((d) => ({ cellSources: { ...(d.cellSources ?? {}), [rowId]: { ...(d.cellSources?.[rowId] ?? {}), [colId]: [r] } } }));
+                  }
+                },
+                ...(has ? [{
+                  label: 'Remove cell source', icon: Trash2,
+                  onSelect: () => update((d) => { const cs = { ...(d.cellSources ?? {}) }; const row = { ...(cs[rowId!] ?? {}) }; delete row[colId!]; if (Object.keys(row).length) cs[rowId!] = row; else delete cs[rowId!]; return { cellSources: cs }; })
+                } as MenuEntry] : []),
+                '-' as MenuEntry
+              ];
+            })(),
             {
               label: 'Delete row', icon: Trash2, danger: true, onSelect: () => {
                 const id = rows[rowMenu.r].id;
@@ -856,7 +893,7 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, edit
       )}
     </div>
   );
-});
+}));
 
 // ------------------------------------------------------------------ cells
 

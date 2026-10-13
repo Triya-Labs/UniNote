@@ -496,7 +496,7 @@
   top: auto;
   left: 8px;
   right: 8px;
-  bottom: calc(62px + env(safe-area-inset-bottom) + 8px);
+  bottom: calc(62px + env(safe-area-inset-bottom, 0px) + 8px);
   transform: none;
   flex-direction: row;
   overflow-x: auto;
@@ -532,11 +532,13 @@
   margin: 0 3px;
 }
 [data-field='true'] .pen-palette.dock-bottom {
-  bottom: calc(76px + env(safe-area-inset-bottom) + 8px);
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px) + 8px);
 }
 
 /* ------------------------------------------------------------------ margin ink */
 
+/* The strip sits in the block's margin column; width and right offset come from the measured room (it may spill a
+   few px over the sheet's edge on tablets). */
 .margin-ink {
   position: absolute;
   top: 0;
@@ -545,8 +547,23 @@
   pointer-events: none;
   z-index: 2;
 }
+.margin-ink.empty {
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
 .margin-ink .ink-svg {
-  width: 150px;
+  width: 100%;
+}
+/* A sleeping strip listens for the pen (the first stroke wakes it); chips and comment buttons stay above it. */
+.margin-ink.wakeable {
+  pointer-events: auto;
+}
+.bmargin > :not(.margin-ink) {
+  z-index: 3;
+}
+.bmargin > :not(.margin-ink, .changed-dot) {
+  position: relative;
 }
 .margin-ink.is-active {
   pointer-events: auto;

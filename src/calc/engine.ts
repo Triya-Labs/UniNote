@@ -5,7 +5,7 @@
 //   → cross-page refs (@Page.name)  →  quantity literals ("12 kN/m", "2 bar(g)")  →  mathjs parse
 //   → flag analysis (gauge/absolute pressure, temperature/ΔT) with AST rewrites  →  evaluate  →  present.
 import { useCallback } from 'react';
-import { math, fmtNum, prettyUnit, normaliseUnitChars, dimSig, type QuantityInfo } from './api';
+import { math, fmtNum, prettyUnit, normaliseUnitChars, dimSig, type QuantityInfo, BLOCKED_FUNCTION_SET } from './api';
 import { useStore, type AppState } from '../store';
 import type { Block, CalcData, ID, Page, PropertyCardData, TableData, UnitSystem, VaultSettings } from '../types';
 
@@ -479,7 +479,7 @@ const BUILTIN_NAMES = new Set(['pi', 'e', 'g', 'ln', 'absolute', 'gauge', 'looku
 
 // ------------------------------------------------------------------ flag analysis (gauge/absolute, temperature/ΔT)
 
-interface AnCtx { flagOf: (sym: string) => Flag; cardFlag: (obj: string, prop: string) => Flag }
+interface AnCtx { flagOf: (sym: string) => Flag; cardFlag: (obj: string, prop: string) => Flag; note?: (msg: string) => void }
 interface An { node: any; flag: Flag; changed: boolean }
 
 const wrapFn = (fn: string, node: any) => new (math as any).FunctionNode(new (math as any).SymbolNode(fn), [node]);
@@ -531,8 +531,14 @@ function analyse(n: any, ctx: AnCtx): An {
         return { node: changed ? rebuild() : n, flag, changed };
       }
       if (fn === 'multiply' || fn === 'divide' || fn === 'pow' || fn === 'dotMultiply' || fn === 'dotDivide') {
-        // Absolute temperatures in products are taken in kelvin (ideal gas law etc.).
-        rs.forEach((r: An, k: number) => { if (r.flag === 'T') { args[k] = wrapFn('__K', args[k]); changed = true; } });
+        // Absolute temperatures in products are taken in kelvin (ideal gas law etc.). A *literal* °C/°F in a product is
+        // almost always meant as a difference (m·cp·5 °C), so say what happened instead of silently using 278 K.
+        rs.forEach((r: An, k: number) => {
+          if (r.flag === 'T') {
+            if (args[k]?.type === 'SymbolNode' && /^__q\d+$/.test(args[k].name)) ctx.note?.('a °C/°F value in a product is taken as an absolute temperature in kelvin — for a difference write it in K (or °F → °R), or subtract two temperatures');
+            args[k] = wrapFn('__K', args[k]); changed = true;
+          }
+        });
         let flag: Flag;
         if (fn === 'multiply' || fn === 'divide') {
           const other = (k: number) => args[1 - k];
@@ -725,6 +731,19 @@ function fmt(n: number, sig: number, dec: string): string {
 }
 
 /** Choose a display unit and format a value. */
+/**
+ * Engineers treat the radian as a pure number: ω = 2π·n with n in Hz or rpm is written as "-> rad/s", and n = ω/(2π)
+ * "-> rpm". mathjs keeps angle as a dimension, so convert explicitly between 1/time and angle/time (the 2π is the user's).
+ */
+function angularAlt(v: any, want: string): any | null {
+  try {
+    const wantsAngle = /\b(rad|deg|grad|cycle)\b/.test(want);
+    // ('Hz' rather than '1/s': mathjs refuses toNumber() on a unit string that carries a value.)
+    if (wantsAngle) return math.unit(v.toNumber('Hz'), 'rad/s').to(want);
+    return math.unit(v.toNumber('rad/s'), 'Hz').to(want);
+  } catch { return null; }
+}
+
 function present(
   v: any, flag: Flag,
   o: { target?: string; pref?: string; sys: UnitSystem; sig: number; dec: string; keepUnit?: boolean; typed?: { num: string; unit: string } }
@@ -777,7 +796,9 @@ function present(
     }
   } else if (wantU) {
     try { val.to(wantU); unit = wantU; } catch {
-      if (o.target) {
+      const alt = angularAlt(v, wantU);
+      if (alt) { val = alt; unit = wantU; }
+      else if (o.target) {
         let what = DIM_NAMES[sig];
         let si = '';
         try { si = prettyUnit(normU(v.toSI().formatUnits())); } catch { /* ignore */ }
@@ -1196,7 +1217,8 @@ function run(page: Page, s: AppState, o: Opts, deps: Map<ID, PageCalc>): PageCal
     curTables = prevTables;
   }
 
-  return { pageId: page.id, blocks: blocksOut, names, quantities, unsourced: page.kind === 'calc' ? unsourced : 0, sys: o.sys, sig: o.sig, scope, flags, cardFlags, cards };
+  // Unsourced inputs are counted on every page kind (a free note with a calculation still needs its "says who?").
+  return { pageId: page.id, blocks: blocksOut, names, quantities, unsourced, sys: o.sys, sig: o.sig, scope, flags, cardFlags, cards };
 
   // ---------------------------------------------------------------- one line
   function evalLine(raw: string, i: number, b: Block, d: CalcData): CalcLine {
@@ -1278,6 +1300,13 @@ function run(page: Page, s: AppState, o: Opts, deps: Map<ID, PageCalc>): PageCal
 
     // 2. quantity literals
     const ls = scanLiterals(text);
+    for (const l of ls) {
+      // "m = 50 kg" then "2 m": the literal means metres, not the mass. Say so rather than compute silently.
+      if (l.unit && names.has(l.unit) && !bad.has(l.unit)) {
+        L.warn ??= `“${text.slice(l.start, l.end).trim()}” means the unit ${prettyUnit(l.unit)}, not the value “${l.unit}” defined above — write ${l.numText}*${l.unit} to multiply`;
+        break;
+      }
+    }
     let expr = '';
     {
       let last = 0, k = 0;
@@ -1309,11 +1338,15 @@ function run(page: Page, s: AppState, o: Opts, deps: Map<ID, PageCalc>): PageCal
     let unknown: string | undefined;
     const seen = new Set<string>();
     const walk = (n: any, parent?: any) => {
+      if (n.type === 'FunctionNode' && n.fn?.type === 'SymbolNode' && BLOCKED_FUNCTION_SET.has(n.fn.name)) {
+        unknown ??= `“${n.fn.name}” is not available in a calculation — lines are evaluated top to bottom, nothing is solved or redefined`;
+      }
       if (n.type === 'SymbolNode') {
         if (parent?.type === 'FunctionNode' && parent.fn === n) return;
         const nm = n.name as string;
         if (lits.has(nm) || refMap.has(nm) || seen.has(nm)) return;
         seen.add(nm);
+        if (BLOCKED_FUNCTION_SET.has(nm) && !names.has(nm)) { unknown ??= `“${nm}” is not available in a calculation`; return; }
         if (names.has(nm)) L.deps.push(nm);
         else if (cards.has(nm)) L.cards.push(nm);
         else if (tables.has(nm)) L.tables.push(nm);
@@ -1357,7 +1390,8 @@ function run(page: Page, s: AppState, o: Opts, deps: Map<ID, PageCalc>): PageCal
     try {
       an = analyse(node, {
         flagOf: (sym) => lits.get(sym)?.flag ?? refFlags.get(sym) ?? flags.get(sym),
-        cardFlag: (obj, prop) => cardFlags.get(`${obj}.${prop}`)
+        cardFlag: (obj, prop) => cardFlags.get(`${obj}.${prop}`),
+        note: (msg) => { L.warn ??= msg; }
       });
     } catch (e) {
       L.error = e instanceof FlagError ? e.message : humanise(e);
@@ -1434,7 +1468,9 @@ function run(page: Page, s: AppState, o: Opts, deps: Map<ID, PageCalc>): PageCal
     if (name && fz != null) {
       L.frozen = fz;
       if (L.display !== fz) L.live = L.display;
-      const q = parseQuantityFull(fz.replace(/\((g|a)\)/, (m) => m).replace(/·/g, '*'));
+      // The pinned text is in the page's locale; the parser reads point decimals.
+      const fzCanon = o.dec === ',' ? fz.replace(/(\d),(\d)/g, '$1.$2') : fz;
+      const q = parseQuantityFull(fzCanon.replace(/\((g|a)\)/, (m) => m).replace(/·/g, '*'));
       if (q && !L.check) {
         L.value = q.value;
         if (q.flag) L.flag = q.flag;

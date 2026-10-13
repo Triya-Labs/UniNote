@@ -772,3 +772,16 @@
   color: var(--ink-3);
   line-height: 1.45;
 }
+
+.set-licences {
+  margin-top: 14px;
+}
+.set-licences summary {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.set-licences .set-table {
+  margin-top: 8px;
+}

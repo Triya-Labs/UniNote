@@ -12,7 +12,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 'prompt': the app shows a "new version ready" toast and reloads only after the user agrees (and edits are flushed).
+      registerType: 'prompt',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'UniNote — Universal Engineering Notebook',
@@ -30,19 +31,46 @@ export default defineConfig({
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }
         ],
+        // POST so other apps can send files (photos, PDFs, audio, CSV …), handled by public/share-target-sw.js.
         share_target: {
-          action: './?share-target',
-          method: 'GET',
-          params: { title: 'title', text: 'text', url: 'url' }
+          action: './share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            title: 'title', text: 'text', url: 'url',
+            files: [{ name: 'files', accept: ['image/*', 'application/pdf', 'audio/*', 'text/*', '.csv', '.tsv', '.md', '.docx', '.xlsx'] }]
+          }
         }
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,woff,ttf,mjs}'],
+        // woff2 is enough for every supported browser; the woff/ttf fallbacks would add ~0.8 MB per install.
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,mjs}'],
+        globIgnores: ['**/node_modules/**'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
-        navigateFallback: 'index.html'
+        navigateFallback: 'index.html',
+        importScripts: ['share-target-sw.js']
       }
     })
   ],
-  build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 4000,
+    rollupOptions: {
+      output: {
+        // Big, rarely-changing libraries in their own chunks (D-8): the service worker still precaches everything, so
+        // first-load bytes are unchanged, but the browser fetches them in parallel and a release that only touches app
+        // code leaves these hashes — and the user's cached copies — alone.
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[\\/]node_modules[\\/](mathjs|decimal\.js|complex\.js|fraction\.js|typed-function|javascript-natural-sort|escape-latex|seedrandom|tiny-emitter|@babel[\\/]runtime)[\\/]/.test(id)) return 'mathjs';
+          if (/[\\/]node_modules[\\/]katex[\\/]/.test(id)) return 'katex';
+          if (/[\\/]node_modules[\\/]jszip[\\/]/.test(id)) return 'jszip';
+          if (/[\\/]node_modules[\\/]pdfjs-dist[\\/]/.test(id)) return 'pdfjs';
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler|zustand)[\\/]/.test(id)) return 'react';
+          return undefined;
+        }
+      }
+    }
+  },
   worker: { format: 'es' }
 });

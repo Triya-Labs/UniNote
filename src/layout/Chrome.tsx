@@ -1,72 +1,103 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
-  HardDrive, CheckCircle2, Loader2, AlertTriangle, CloudOff, WifiOff, CalendarDays, BookOpen, Zap, Search, Inbox,
-  Download, X, Keyboard, FileText
+  HardDrive, CheckCircle2, Loader2, AlertTriangle, WifiOff, CalendarDays, BookOpen, Zap, Search, Inbox,
+  Download, X, Keyboard, FileText, Share, SquarePlus
 } from 'lucide-react';
 import {
   useStore, setUI, updateSettings, currentPageId, scratchPages, openJournal, navigate, createPage, systemNotebook,
-  vaultNotebooks, useSettings, requestPersist, toast
+  vaultNotebooks, useSettings, requestPersist, toast, dismissToast, insertBlock
 } from '../store';
 import { KINDS } from '../kinds';
 import { Modal } from '../ui/Modal';
 import { fmtBytes } from '../util/misc';
 import type { ID, PageKind, PaperStyle } from '../types';
 
-// ------------------------------------------------------------------ Status strip
+// ------------------------------------------------------------------ Save / storage state (status strip + phone icon)
 
-const syncPreview = () => { try { return localStorage.getItem('uninote.sync.preview') === '1' || localStorage.getItem('uninote.sync.preview') === 'true'; } catch { return false; } };
+export const isStandalone = () => !!window.matchMedia?.('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+interface AppStatus { icon: ReactElement; text: string; tone: '' | 'red' | 'amber' | 'green' }
+
+/** One state in words and with an icon (spec §9): Saving… / Could not save / Storage at risk / Saved on this device. */
+export function useAppStatus(): AppStatus {
+  const saveState = useStore((s) => s.saveState);
+  const storage = useStore((s) => s.storage);
+  const atRisk = !storage.persisted && !isStandalone();
+  const lowSpace = storage.quota > 0 && storage.usage / storage.quota > 0.9;
+  if (saveState === 'saving') return { icon: <Loader2 size={13} className="spin" />, text: 'Saving…', tone: '' };
+  if (saveState === 'error') return { icon: <AlertTriangle size={13} />, text: 'Could not save — check storage', tone: 'red' };
+  if (lowSpace || atRisk) return { icon: <AlertTriangle size={13} />, text: 'Storage at risk', tone: 'amber' };
+  return { icon: <CheckCircle2 size={13} />, text: 'Saved on this device', tone: 'green' };
+}
+
+function StorageModal({ state, onClose }: { state: AppStatus; onClose: () => void }) {
+  const storage = useStore((s) => s.storage);
+  return (
+    <Modal title="Storage" onClose={onClose}>
+      <div className="col" style={{ gap: 14 }}>
+        <div className={'state-card ' + state.tone}>{state.icon} <b>{state.text}</b></div>
+        <p className="small" style={{ margin: 0 }}>
+          The copy on this device is the real one. Everything works offline. Using {fmtBytes(storage.usage)}
+          {storage.quota ? ` of about ${fmtBytes(storage.quota)}` : ''}.
+          {storage.persisted ? ' The browser has granted persistent storage.' : ' The browser may clear app data under storage pressure until the app is installed or persistence is granted.'}
+        </p>
+        {isIOS() && !isStandalone() && (
+          <p className="small" style={{ margin: 0 }}><Share size={13} style={{ verticalAlign: '-2px' }} /> On iPhone and iPad, add UniNote to the Home Screen (Share → <b>Add to Home Screen</b>): Safari clears data of sites not used for a week, but not of installed apps.</p>
+        )}
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {!storage.persisted && <button className="btn outline" onClick={async () => { const ok = await requestPersist(); toast(ok ? 'Persistent storage granted' : 'The browser declined — install the app or back up regularly', { tone: ok ? 'ok' : 'warn' }); }}>Request persistent storage</button>}
+          <button className="btn outline" onClick={() => { onClose(); navigate({ name: 'settings' }); }}>Back up now…</button>
+        </div>
+        <p className="xs muted" style={{ margin: 0 }}>Notes never leave this device. The archive export in Settings is the backup, and the way to move to another device.</p>
+      </div>
+    </Modal>
+  );
+}
+
+/** Phone top bar: the one state icon; tap for detail. */
+export function PhoneStatusButton() {
+  const state = useAppStatus();
+  const [detail, setDetail] = useState(false);
+  return (
+    <>
+      <button className={'btn icon st-phone ' + state.tone} onClick={() => setDetail(true)} aria-label={state.text} title={state.text}>
+        {state.icon}
+      </button>
+      {detail && <StorageModal state={state} onClose={() => setDetail(false)} />}
+    </>
+  );
+}
 
 export function StatusStrip() {
-  const saveState = useStore((s) => s.saveState);
   const storage = useStore((s) => s.storage);
   const online = useStore((s) => s.online);
   const pageId = useStore((s) => currentPageId(s));
   const page = useStore((s) => (pageId ? s.pages[pageId] : undefined));
   const st = useSettings();
+  const state = useAppStatus();
   const [detail, setDetail] = useState(false);
-  const atRisk = !storage.persisted && !window.matchMedia?.('(display-mode: standalone)').matches;
-  const lowSpace = storage.quota > 0 && storage.usage / storage.quota > 0.9;
   const units = page?.unitSystem ?? st.units;
-
-  const state = saveState === 'saving'
-    ? { icon: <Loader2 size={13} className="spin" />, text: 'Saving…', tone: '' }
-    : saveState === 'error'
-      ? { icon: <AlertTriangle size={13} />, text: 'Could not save — check storage', tone: 'red' }
-      : lowSpace || atRisk
-        ? { icon: <AlertTriangle size={13} />, text: 'Storage at risk', tone: 'amber' }
-        : { icon: <CheckCircle2 size={13} />, text: 'Saved on this device', tone: 'green' };
+  // On a page with its own unit system the switch changes that page; otherwise the vault default.
+  const setUnits = (u: 'SI' | 'US') => {
+    if (page?.unitSystem) import('../store').then((m) => m.putPage(page.id, { unitSystem: u }, { touch: false }));
+    else updateSettings({ units: u });
+  };
 
   return (
     <footer className="status" role="status">
       <button className={'st-item st-state ' + state.tone} onClick={() => setDetail(true)}>
         {state.icon} <span className="st-label">{state.text}</span>
       </button>
-      <span className="st-item hide-phone muted"><CloudOff size={13} /> {syncPreview() ? 'Sync preview · not transmitting' : 'Sync off'}</span>
       {!online && <span className="st-item amber"><WifiOff size={13} /> <span className="st-label">Offline — everything still works</span></span>}
       <span className="spacer" />
       {page && page.kind !== 'journal' && page.kind !== 'capture' && <span className="st-item hide-phone muted tnum">Rev {page.rev}</span>}
-      <div className="seg st-units" role="group" aria-label="Unit system">
-        <button aria-pressed={units === 'SI'} onClick={() => updateSettings({ units: 'SI' })}>SI</button>
-        <button aria-pressed={units === 'US'} onClick={() => updateSettings({ units: 'US' })}>US</button>
+      <div className="seg st-units" role="group" aria-label="Unit system" title={page?.unitSystem ? 'This page overrides the vault units' : 'Vault units'}>
+        <button aria-pressed={units === 'SI'} onClick={() => setUnits('SI')}>SI</button>
+        <button aria-pressed={units === 'US'} onClick={() => setUnits('US')}>US</button>
       </div>
       <span className="st-item hide-phone muted tnum"><HardDrive size={13} /> {fmtBytes(storage.usage)}</span>
-      {detail && (
-        <Modal title="Storage & sync" onClose={() => setDetail(false)}>
-          <div className="col" style={{ gap: 14 }}>
-            <div className={'state-card ' + state.tone}>{state.icon} <b>{state.text}</b></div>
-            <p className="small" style={{ margin: 0 }}>
-              The copy on this device is the real one. Everything works offline. Using {fmtBytes(storage.usage)}
-              {storage.quota ? ` of about ${fmtBytes(storage.quota)}` : ''}.
-              {storage.persisted ? ' The browser has granted persistent storage.' : ' The browser may clear app data under storage pressure until the app is installed or persistence is granted.'}
-            </p>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              {!storage.persisted && <button className="btn outline" onClick={async () => { const ok = await requestPersist(); toast(ok ? 'Persistent storage granted' : 'The browser declined — install the app or back up regularly', { tone: ok ? 'ok' : 'warn' }); }}>Request persistent storage</button>}
-              <button className="btn outline" onClick={() => { setDetail(false); navigate({ name: 'settings' }); }}>Back up now…</button>
-            </div>
-            <p className="xs muted" style={{ margin: 0 }}>Sync is off. Turn it on in Settings to carry chosen notebooks to a second device.</p>
-          </div>
-        </Modal>
-      )}
+      {detail && <StorageModal state={state} onClose={() => setDetail(false)} />}
     </footer>
   );
 }
@@ -109,12 +140,16 @@ export function NewPageDialog() {
   const [kind, setKind] = useState<PageKind>('free');
   const [nbId, setNbId] = useState<ID>('');
   useEffect(() => {
-    if (req) { setTitle(''); setKind('free'); setNbId(req.notebookId ?? vaultNotebooks().find((n) => !n.system)?.id ?? systemNotebook('scratch').id); }
+    if (req) { setTitle(''); setKind(req.kind ?? 'free'); setNbId(req.notebookId ?? vaultNotebooks().find((n) => !n.system)?.id ?? systemNotebook('scratch').id); }
   }, [req]);
   if (!req) return null;
   const close = () => setUI({ newPageOpen: null });
   const create = () => {
-    createPage({ notebookId: nbId, parentId: req.parentId ?? null, title: title.trim(), kind, open: true });
+    const journal = req.fromJournal ? useStore.getState().pages[req.fromJournal] : undefined;
+    // Flow G: minutes created from a journal day carry that day's date and are linked from the journal entry.
+    const t = title.trim() || (journal ? `Meeting ${journal.journalDate ?? ''}`.trim() : '');
+    const id = createPage({ notebookId: nbId, parentId: req.parentId ?? null, title: t, kind, open: true, header: journal?.journalDate ? { Date: journal.journalDate } : undefined });
+    if (journal && id) insertBlock(journal.id, null, 'text', { text: `Meeting minutes: [[${t}]]`, variant: 'p' }, { focus: false });
     close();
   };
   const nbs = vaultNotebooks({ ...useStore.getState(), notebooks }).filter((n) => n.system !== 'journal');
@@ -157,10 +192,11 @@ export function NewPageDialog() {
 // ------------------------------------------------------------------ Shortcut sheet
 
 const SHORTCUTS: { group: string; items: [string, string][]; when?: string[] }[] = [
-  { group: 'Anywhere', items: [['Ctrl K', 'Search & commands'], ['Ctrl Shift Space', 'Capture'], ['Ctrl J', "Today's journal"], ['Ctrl N', 'New page'], ['Ctrl \\', 'Toggle sidebar'], ['Ctrl .', 'Toggle context panel'], ['Alt ←', 'Back'], ['?', 'This sheet']] },
-  { group: 'Writing', when: ['text', 'checklist', 'callout', 'quote'], items: [['/', 'Insert block'], ['=', 'Start a calculation (empty line)'], ['[[', 'Link a page'], ['((', 'Link a block'], ['@', 'Cite a source'], ['{{', 'Insert a quantity'], ['$…$', 'Inline math'], ['\\alpha + space', 'Greek & symbols'], ['# / - / 1. / [] / > / ```', 'Markdown shortcuts'], ['Ctrl B / I / E / M', 'Bold / italic / code / math'], ['Tab / Shift Tab', 'Indent / outdent'], ['Alt ↑ / ↓', 'Move block']] },
+  { group: 'Anywhere', items: [['Ctrl K', 'Search & commands'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo a block change (outside text)'], ['Ctrl Shift Space', 'Capture'], ['Ctrl J', "Today's journal"], ['Ctrl N', 'New page'], ['Ctrl \\', 'Toggle sidebar'], ['Ctrl .', 'Toggle context panel'], ['Alt ←', 'Back'], ['?', 'This sheet'], ['Ctrl /', 'This sheet, also while typing']] },
+  { group: 'Any block', items: [['Tab', 'Next block outline'], ['Enter', 'Edit the focused block'], ['Alt ↑ / ↓', 'Move block'], ['Ctrl D', 'Duplicate block'], ['Del', 'Delete block (with the block outline focused)'], ['Tab / Shift Tab', 'Indent / outdent (text, checklist)']] },
+  { group: 'Writing', when: ['text', 'checklist', 'callout', 'quote'], items: [['/', 'Insert block'], ['=', 'Start a calculation (empty line)'], ['[[', 'Link a page'], ['((', 'Link a block'], ['@', 'Cite a source'], ['{{', 'Insert a quantity'], ['$…$', 'Inline math'], ['\\alpha + space', 'Greek & symbols'], ['# / - / 1. / [] / > / ```', 'Markdown shortcuts'], ['Ctrl B / I / E / M', 'Bold / italic / code / math'], ['Esc', 'Leave the text, keep the block focused']] },
   { group: 'Calculation', when: ['calc'], items: [['name = expr', 'Define a quantity'], ['-> mm', 'Show result in a unit'], ['a < b', 'Check, shows OK / NOT OK'], ['@Page.name', 'Use a value from another page'], ['steel.S_y', 'Property card value']] },
-  { group: 'Checklist', when: ['checklist'], items: [['Ctrl Enter', 'Tick item'], ['Enter on empty', 'Leave list']] },
+  { group: 'Checklist', when: ['checklist'], items: [['Ctrl Enter', 'Tick item'], ['Tab / Shift Tab', 'Indent / outdent item'], ['Enter on empty', 'Leave list']] },
   { group: 'Pen', when: ['sketch', 'image', 'diagram'], items: [['P', 'Pen palette'], ['E', 'Eraser'], ['L', 'Lasso'], ['Hold still', 'Straighten line / close shape'], ['Double-tap', 'Undo last stroke']] }
 ];
 
@@ -220,16 +256,30 @@ export function OnboardingBar() {
 export function InstallNudge() {
   const prompt = useStore((s) => s.installPrompt);
   const [show, setShow] = useState(false);
+  // iOS never fires beforeinstallprompt; installing is what protects notes from Safari's 7-day eviction, so show a manual hint.
+  const ios = isIOS() && !isStandalone();
   useEffect(() => {
-    if (!prompt) return;
+    if (!prompt && !ios) return;
     let dismissed = false;
     try { dismissed = localStorage.getItem('install-dismissed') === '1'; } catch { /* ignore */ }
     if (dismissed) return;
     const t = setTimeout(() => setShow(true), 3 * 60_000);
     return () => clearTimeout(t);
-  }, [prompt]);
-  if (!show || !prompt) return null;
+  }, [prompt, ios]);
+  if (!show || (!prompt && !ios)) return null;
   const dismiss = () => { setShow(false); try { localStorage.setItem('install-dismissed', '1'); } catch { /* ignore */ } };
+  if (!prompt && ios) {
+    return (
+      <div className="install-nudge card">
+        <SquarePlus size={18} className="accent-ico" />
+        <div className="grow">
+          <b className="small">Add UniNote to your Home Screen</b>
+          <div className="xs muted">Tap <Share size={11} style={{ verticalAlign: '-1px' }} /> Share, then <b>Add to Home Screen</b>. Safari clears data from sites not used for a week, but keeps it for installed apps.</div>
+        </div>
+        <button className="btn icon sm" onClick={dismiss} aria-label="Dismiss"><X size={14} /></button>
+      </div>
+    );
+  }
   return (
     <div className="install-nudge card">
       <Download size={18} className="accent-ico" />
@@ -248,9 +298,10 @@ export function Toasts() {
   return (
     <div className="toasts" aria-live="polite">
       {toasts.map((t) => (
-        <div key={t.id} className={'toast ' + (t.tone ?? '')}>
+        <div key={t.id} className={'toast ' + (t.tone ?? '')} role={t.tone === 'err' ? 'alert' : undefined}>
           <span>{t.text}</span>
-          {t.action && <button className="btn sm" onClick={() => { t.action!.run(); useStore.setState({ toasts: useStore.getState().toasts.filter((x) => x.id !== t.id) }); }}>{t.action.label}</button>}
+          {t.action && <button className="btn sm" onClick={() => { t.action!.run(); dismissToast(t.id); }}>{t.action.label}</button>}
+          {t.sticky && <button className="btn sm icon" onClick={() => dismissToast(t.id)} aria-label="Dismiss"><X size={13} /></button>}
         </div>
       ))}
     </div>

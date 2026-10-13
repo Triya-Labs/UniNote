@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useStore, setUI, useSettings, goBack, openJournal, currentPageId, settings, systemNotebook, vaultNotebooks, flush } from './store';
+import { useStore, setUI, useSettings, goBack, openJournal, currentPageId, settings, systemNotebook, vaultNotebooks, flush, undo, redo } from './store';
 import { TopBar } from './layout/TopBar';
 import { Sidebar } from './layout/Sidebar';
 import { ContextPanel } from './layout/ContextPanel';
@@ -23,10 +23,14 @@ import { PrintView } from './features/print/PrintView';
 import { PenPalette } from './features/ink/PenPalette';
 import { LockScreen } from './features/settings/LockScreen';
 import { BackupReminder } from './features/export';
-import { X } from 'lucide-react';
+import { ErrorBoundary } from './ui/ErrorBoundary';
+import { takeOver } from './tabs';
+import { X, AlertTriangle, Columns2 } from 'lucide-react';
 
 export function App() {
   const ready = useStore((s) => s.ready);
+  const bootError = useStore((s) => s.bootError);
+  const tab = useStore((s) => s.tab);
   const ui = useStore((s) => s.ui);
   const st = useSettings();
 
@@ -41,12 +45,18 @@ export function App() {
     meta?.setAttribute('content', st.theme === 'dark' ? '#111418' : st.theme === 'sunlight' ? '#ffffff' : '#f4f1ea');
   }, [st.theme, st.fieldMode, st.reduceMotion, st.textScale]);
 
-  // Field mode keeps the screen awake.
+  // Field mode keeps the screen awake. The browser drops the lock when the tab is hidden, so it is taken again on return.
   useEffect(() => {
     if (!st.fieldMode || !('wakeLock' in navigator)) return;
-    let lock: any;
-    (navigator as any).wakeLock.request('screen').then((l: any) => (lock = l)).catch(() => {});
-    return () => lock?.release?.();
+    let lock: any, gone = false;
+    const acquire = () => {
+      if (gone || (lock && !lock.released)) return;
+      (navigator as any).wakeLock.request('screen').then((l: any) => { lock = l; if (gone) l.release?.(); }).catch(() => {});
+    };
+    acquire();
+    const onVis = () => { if (document.visibilityState === 'visible') acquire(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { gone = true; document.removeEventListener('visibilitychange', onVis); lock?.release?.(); };
   }, [st.fieldMode]);
 
   // Global keyboard shortcuts.
@@ -67,6 +77,11 @@ export function App() {
       else if (mod && e.key === '\\') { e.preventDefault(); setUI((u) => ({ sidebarOpen: !u.sidebarOpen })); }
       else if (mod && e.key === '.') { e.preventDefault(); setUI((u) => ({ contextOpen: !u.contextOpen })); }
       else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); }
+      // Block-level undo/redo outside text fields (text keeps the browser's own undo while focused).
+      else if (mod && !typing && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+      else if (mod && !typing && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')) { e.preventDefault(); redo(); }
+      // Ctrl+/ opens the shortcut sheet anywhere, also while typing (the sheet reads the focused block type as it opens).
+      else if (mod && !e.altKey && (e.key === '/' || e.key === '?' || e.code === 'Slash')) { e.preventDefault(); setUI((u) => ({ shortcutsOpen: !u.shortcutsOpen })); }
       else if (mod && e.key.toLowerCase() === 'p') { const pid = currentPageId(); if (pid) { e.preventDefault(); setUI({ printPageId: pid }); } }
       else if (e.altKey && e.key === 'ArrowLeft' && !typing) { e.preventDefault(); goBack(); }
       else if (e.key === '?' && !typing) { e.preventDefault(); setUI({ shortcutsOpen: true }); }
@@ -83,6 +98,7 @@ export function App() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  if (bootError) return <BootError kind={bootError.kind} message={bootError.message} />;
   if (!ready) {
     return (
       <div className="boot">
@@ -114,7 +130,7 @@ export function App() {
         <Sidebar />
         {ui.sidebarOpen && <div className="drawer-scrim" onClick={() => setUI({ sidebarOpen: false })} />}
         <main className="main" id="main">
-          <div className="pane">{main}</div>
+          <div className="pane"><ErrorBoundary scope="view" resetKey={JSON.stringify(r)}>{main}</ErrorBoundary></div>
           {split && (
             <div className="pane split-pane">
               <button className="btn icon sm split-close" onClick={() => setUI({ split: null })} aria-label="Close split"><X size={14} /></button>
@@ -141,6 +157,55 @@ export function App() {
       <BackupReminder />
       <Toasts />
       <LockScreen />
+      {tab !== 'writer' && <TabOverlay role={tab} />}
+    </div>
+  );
+}
+
+/** Shown when the database could not be opened at all. */
+function BootError({ kind, message }: { kind: 'version' | 'storage'; message: string }) {
+  return (
+    <div className="crash crash-app" role="alert">
+      <div className="crash-card">
+        <span className="boot-logo" style={{ animation: 'none' }} aria-hidden>U</span>
+        <h1>{kind === 'version' ? 'Update UniNote to open your notes' : 'UniNote could not open its storage'}</h1>
+        <p className="small">{message}</p>
+        {kind === 'storage' && (
+          <p className="small muted">This happens in private windows, when site data is blocked in the browser settings, or when the browser has evicted the app's data. Nothing is sent anywhere; UniNote only needs the browser's own local storage.</p>
+        )}
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn primary" onClick={() => location.reload()}>Try again</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A second tab of the same vault is read-only until it takes over; a tab that handed over asks for a reload. */
+function TabOverlay({ role }: { role: 'reader' | 'yielded' }) {
+  return (
+    <div className="tab-overlay" role="dialog" aria-modal="true" aria-label="Open in another tab">
+      <div className="crash-card">
+        <Columns2 size={28} className="accent-ico" aria-hidden />
+        {role === 'reader' ? (
+          <>
+            <h1>UniNote is already open in another tab</h1>
+            <p className="small">Notes are written by one tab at a time so that nothing is overwritten. You can read here, or make this the tab that writes.</p>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn primary" onClick={() => takeOver()}>Use this tab instead</button>
+              <button className="btn outline" onClick={() => document.querySelector<HTMLElement>('.tab-overlay')?.remove()}>Just read here</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h1>Another tab took over</h1>
+            <p className="small"><AlertTriangle size={14} style={{ verticalAlign: '-2px' }} /> Your edits here were saved before handing over. Reload to continue in this tab.</p>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn primary" onClick={() => location.reload()}>Reload</button>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

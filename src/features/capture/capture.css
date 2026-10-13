@@ -21,6 +21,7 @@
   width: 100%;
   max-width: 600px;
   max-height: 84vh;
+  max-height: 84dvh;
   display: flex;
   flex-direction: column;
   background: var(--raised);
@@ -68,6 +69,7 @@
   transition: height var(--dur-slow) var(--ease-out);
   flex: 0 0 auto;
   height: min(46vh, 360px);
+  height: min(46dvh, 360px);
   margin: 0 12px;
   border-radius: var(--r-lg);
   overflow: hidden;
@@ -276,6 +278,7 @@
 }
 .cap.compact .cap-cam {
   height: min(30vh, 240px);
+  height: min(30dvh, 240px);
 }
 .cap.has-cam .cap-text {
   min-height: 64px;
@@ -473,16 +476,23 @@
     border-radius: 0;
     border: 0;
     animation: cap-sheet-in 280ms var(--ease-out);
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: env(safe-area-inset-top, 0px);
+    /* The footer (tools + Done) sits on the screen edge: clear the home indicator and, while typing,
+       the on-screen keyboard (--kb, set from visualViewport; 0 where the layout viewport resizes itself). */
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
   }
   .cap-cam {
     height: 48vh;
+    height: 48dvh;
     margin: 0 8px;
     transition: height var(--dur-slow) var(--ease-out);
   }
   .cap.compact .cap-cam {
     height: 28vh;
+    height: 28dvh;
+  }
+  .cap-tools {
+    flex-shrink: 0;
   }
   .cap-tools {
     flex-wrap: wrap;

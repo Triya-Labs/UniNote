@@ -559,7 +559,7 @@
   min-width: 0;
 }
 .lib-cg .st-ref {
-  border-top: 1px dashed var(--line);
+  border-top: 1px dashed var(--line-muted, var(--line));
 }
 .lib-cited.compact {
   gap: 4px;

@@ -191,7 +191,18 @@ export function SectionBlock({ block, page, editable, update, focus, clearFocus 
       />
       {hidden > 0 && <span className="chip">{hidden} hidden</span>}
       <span className="section-rule" />
-      {d.newSheet && <span className="chip" title="Starts a new printed sheet"><FileStack size={11} /> new sheet</span>}
+      {(editable || d.newSheet) && (
+        <button
+          type="button"
+          className={'chip section-sheet' + (d.newSheet ? ' on' : ' hollow')}
+          disabled={!editable}
+          aria-pressed={!!d.newSheet}
+          title={d.newSheet ? 'This section starts a new printed sheet — click to clear' : 'Start a new printed sheet at this section'}
+          onClick={() => update({ newSheet: !d.newSheet })}
+        >
+          <FileStack size={11} /> {d.newSheet ? 'new sheet' : 'sheet'}
+        </button>
+      )}
     </div>
   );
 }
@@ -243,7 +254,7 @@ export function MirrorBlock({ block, editable, update, ctx }: BlockProps<MirrorD
     return origin && b ? { page: origin, block: b } : null;
   }, [origin, d.blockId]);
   const [q, setQ] = useState('');
-  if (ctx.embedded) return <div className="muted small">Mirror (nested mirrors are not shown)</div>;
+  if (ctx.embedded || ctx.mirror) return <div className="muted small">Mirror (nested mirrors are not shown)</div>;
   if (!hit) {
     const all = vaultPages().flatMap((p) => p.blocks.filter((b) => b.type !== 'mirror').map((b) => ({ p, b })));
     const ql = q.toLowerCase();
@@ -279,7 +290,7 @@ export function MirrorBlock({ block, editable, update, ctx }: BlockProps<MirrorD
           update={(patch: any) => updateBlock(hit.page.id, hit.block.id, patch)}
           focus={null}
           clearFocus={() => {}}
-          ctx={{ ...ctx, embedded: true }}
+          ctx={{ ...ctx, mirror: true }}
         />
       )}
     </div>

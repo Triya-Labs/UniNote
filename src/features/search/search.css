@@ -17,6 +17,7 @@
   width: 100%;
   max-width: 680px;
   max-height: min(78vh, 760px);
+  max-height: min(78dvh, 760px);
   display: flex;
   flex-direction: column;
   background: var(--raised);
@@ -486,8 +487,8 @@
     border-radius: 0;
     border: 0;
     animation: sp-in-phone 240ms var(--ease-out);
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
   }
   .sp-help-grid {
     grid-template-columns: 1fr;

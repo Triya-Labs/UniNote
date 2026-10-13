@@ -28,7 +28,7 @@ export function ChecklistBlock({ block, page, editable, update, focus, clearFocu
       {d.items.map((it, idx) => {
         const overdue = it.due && !it.done && it.due < isoDate();
         return (
-          <div key={it.id} className={'cl-item' + (it.done ? ' done' : '')}>
+          <div key={it.id} className={'cl-item' + (it.done ? ' done' : '')} style={it.indent ? { paddingLeft: it.indent * 24 } : undefined}>
             <button
               className="cl-box"
               role="checkbox"
@@ -65,7 +65,7 @@ export function ChecklistBlock({ block, page, editable, update, focus, clearFocu
                     const nid = uid();
                     update((dd) => {
                       const items = dd.items.map((x) => (x.id === it.id ? { ...x, text: before } : x));
-                      items.splice(idx + 1, 0, { id: nid, text: after, done: false, owner: it.owner !== undefined ? '' : undefined, due: it.due !== undefined ? '' : undefined });
+                      items.splice(idx + 1, 0, { id: nid, text: after, done: false, indent: it.indent, owner: it.owner !== undefined ? '' : undefined, due: it.due !== undefined ? '' : undefined });
                       return { items };
                     });
                     setFocusItem({ id: nid, where: 'start' });
@@ -73,6 +73,7 @@ export function ChecklistBlock({ block, page, editable, update, focus, clearFocu
                   }
                   if (e.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) {
                     e.preventDefault();
+                    if (it.indent) { setItem(it.id, { indent: it.indent - 1 }); return true; }
                     if (d.items.length === 1) { replaceBlock(page.id, block.id, 'text', { text: el.value }); return true; }
                     const prev = d.items[idx - 1];
                     if (prev) {
@@ -82,6 +83,12 @@ export function ChecklistBlock({ block, page, editable, update, focus, clearFocu
                     return true;
                   }
                   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); toggle(it); return true; }
+                  // Tab / Shift+Tab indent the item (up to four levels).
+                  if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    e.preventDefault();
+                    setItem(it.id, { indent: Math.max(0, Math.min(4, (it.indent ?? 0) + (e.shiftKey ? -1 : 1))) });
+                    return true;
+                  }
                   if (e.key === 'ArrowUp' && d.items[idx - 1] && !el.value.slice(0, el.selectionStart).includes('\n')) {
                     e.preventDefault(); setFocusItem({ id: d.items[idx - 1].id, where: 'end' }); return true;
                   }
@@ -157,6 +164,6 @@ function DateChip({ value, overdue, editable, onChange }: { value: string; overd
 
 export const checklistToText = (d: ChecklistData) => d.items.map((i) => i.text).join('\n');
 export const checklistToMarkdown = (d: ChecklistData) =>
-  d.items.map((i) => `- [${i.done ? 'x' : ' '}] ${i.text}${i.owner ? ` (@${i.owner})` : ''}${i.due ? ` 📅 ${i.due}` : ''}`).join('\n');
+  d.items.map((i) => `${'  '.repeat(i.indent ?? 0)}- [${i.done ? 'x' : ' '}] ${i.text}${i.owner ? ` (@${i.owner})` : ''}${i.due ? ` 📅 ${i.due}` : ''}`).join('\n');
 
 void useStore;

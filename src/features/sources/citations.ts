@@ -5,7 +5,7 @@ import { useStore, vaultPages, type AppState } from '../../store';
 import { blockToText } from '../../editor/markdown';
 import { pageQuantities } from '../../calc/api';
 
-export type CiteWhere = 'inline' | 'block' | 'quote' | 'calc' | 'file' | 'header';
+export type CiteWhere = 'inline' | 'block' | 'quote' | 'calc' | 'file' | 'header' | 'cell';
 
 export interface Citation {
   sourceId: ID;
@@ -60,19 +60,39 @@ export function blockCitations(b: Block, pageId: ID): Citation[] {
       for (const r of refs ?? []) out.push({ sourceId: r.sourceId, locator: r.locator, pageId, blockId: b.id, where: 'calc', detail: name, snippet: calcLine(d.source ?? '', name) });
     }
   }
+  if ((b.type === 'table' || b.type === 'datalog') && d.cellSources) {
+    const colName = (cid: string) => d.columns?.find((c: any) => c.id === cid)?.name ?? 'cell';
+    for (const [rowId, cols] of Object.entries(d.cellSources as Record<string, Record<string, { sourceId: ID; locator?: string }[]>>)) {
+      const rowIx = d.rows?.findIndex((r: any) => r.id === rowId) ?? -1;
+      for (const [cid, refs] of Object.entries(cols ?? {})) for (const r of refs ?? []) {
+        out.push({ sourceId: r.sourceId, locator: r.locator, pageId, blockId: b.id, where: 'cell', detail: `${colName(cid)}${rowIx >= 0 ? ` row ${rowIx + 1}` : ''}`, snippet: d.rows?.[rowIx]?.cells?.[cid] ?? snippet() });
+      }
+    }
+  }
   const inl: { id: ID; label: string }[] = [];
   collectInline(d, inl);
   for (const c of inl) out.push({ sourceId: c.id, pageId, blockId: b.id, where: 'inline', detail: c.label, snippet: snippet() });
   return out;
 }
 
-/** All citations on a page, in reading order. */
+const blockCiteMemo = new WeakMap<Block, Citation[]>();
+const pageCiteMemo = new WeakMap<Page, Citation[]>();
+
+/** All citations on a page, in reading order. Memoised per page object, and per block object underneath, so a
+ *  keystroke re-scans only the one block that changed. */
 export function pageCitations(page: Page): Citation[] {
+  const hit = pageCiteMemo.get(page);
+  if (hit) return hit;
   const out: Citation[] = [];
   for (const [k, v] of Object.entries(page.header ?? {})) {
     if (v && v.includes('@[')) for (const m of v.matchAll(CITE_RE)) out.push({ sourceId: m[2], pageId: page.id, where: 'header', detail: k, snippet: `${k}: ${m[1]}` });
   }
-  for (const b of page.blocks) out.push(...blockCitations(b, page.id));
+  for (const b of page.blocks) {
+    let bc = blockCiteMemo.get(b);
+    if (!bc) blockCiteMemo.set(b, (bc = blockCitations(b, page.id)));
+    out.push(...bc);
+  }
+  pageCiteMemo.set(page, out);
   return out;
 }
 
@@ -92,7 +112,8 @@ let cacheKey: Record<ID, Page> | null = null;
 let cacheVault = '';
 let cacheIndex = new Map<ID, Citation[]>();
 
-/** sourceId → every citation in the vault. Recomputed only when pages change. */
+/** sourceId → every citation in the vault. Re-assembled when the pages map changes, from per-page memoised lists
+ *  (so a keystroke costs one page scan, not the whole vault). */
 export function citationIndex(s: AppState = useStore.getState()): Map<ID, Citation[]> {
   if (cacheKey === s.pages && cacheVault === s.vaultId) return cacheIndex;
   const idx = new Map<ID, Citation[]>();

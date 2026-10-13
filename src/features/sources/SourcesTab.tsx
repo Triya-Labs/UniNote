@@ -11,7 +11,7 @@ import { citeMarkup, openInLibrary, openSourcePdf } from './actions';
 import './sources.css';
 
 const WHERE: Record<Citation['where'], string> = {
-  inline: 'Text', block: 'Block', quote: 'Excerpt', calc: 'Input', file: 'File', header: 'Header'
+  inline: 'Text', block: 'Block', quote: 'Excerpt', calc: 'Input', file: 'File', header: 'Header', cell: 'Table cell'
 };
 
 /** Context-panel tab: every source cited on this page, grouped, plus what is still unsourced. */

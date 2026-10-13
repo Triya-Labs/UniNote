@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { flushSync } from 'react-dom';
 
 /** Every ink tool. Pens 0..2 share the 'pen' tool id with a pen index. */
 export type ShapeTool = 'line' | 'rect' | 'ellipse' | 'arrow' | 'dimension' | 'text';
@@ -139,4 +140,37 @@ if (typeof window !== 'undefined') {
 export const palmBlocked = () => penDown > 0 || Date.now() - lastPenUp < 350;
 
 /** The ink surface the user drew on last (the palette's undo button acts on it). */
-export const lastSurface: { current: { undo: () => void; redo: () => void } | null } = { current: null };
+export const lastSurface: { current: { undo: () => void; redo: () => void; key?: string } | null } = { current: null };
+
+// ------------------------------------------------------------------ pen without a mode
+
+/** Marks a pointerdown we re-dispatched ourselves (see penWake), so wake handlers ignore it. */
+const REPLAY = Symbol('ink-replay');
+export const isReplayedPointerDown = (e: Event) => (e as any)[REPLAY] === true;
+
+/**
+ * "A pen touching the page draws, wherever it lands, with no mode to enter first." A surface that is not active
+ * yet (margin strip, photo, PDF page) calls this from its pointerdown when `pointerType === 'pen'`: it runs `wake`
+ * synchronously (so the ink SVG is rendered and accepting input) and replays the same pointerdown onto that SVG,
+ * so the very first stroke is not lost. Returns true when the stroke was handed over.
+ */
+export function penWake(e: PointerEvent, host: HTMLElement | null, wake: () => void): boolean {
+  if (e.pointerType !== 'pen' || isReplayedPointerDown(e) || !host) return false;
+  e.preventDefault(); // no text selection / compat mouse events from the original contact
+  e.stopPropagation();
+  try { flushSync(wake); } catch { wake(); }
+  const svg = host.querySelector<SVGSVGElement>('svg.ink-svg');
+  if (!svg) return false;
+  const init: PointerEventInit = {
+    bubbles: true, cancelable: true, composed: true, view: window,
+    pointerId: e.pointerId, pointerType: 'pen', isPrimary: e.isPrimary,
+    clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY,
+    button: e.button, buttons: e.buttons, pressure: e.pressure, tangentialPressure: e.tangentialPressure,
+    tiltX: e.tiltX, tiltY: e.tiltY, twist: e.twist, width: e.width, height: e.height,
+    ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey
+  };
+  const ev = new PointerEvent('pointerdown', init);
+  (ev as any)[REPLAY] = true;
+  svg.dispatchEvent(ev);
+  return true;
+}

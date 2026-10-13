@@ -40,6 +40,11 @@ export function blockCites(b: Block): { id: ID; locator?: string; where: string 
       for (const r of refs ?? []) out.push({ id: r.sourceId, locator: r.locator, where: name });
     }
   }
+  if ((b.type === 'table' || b.type === 'datalog') && d.cellSources) {
+    for (const cols of Object.values(d.cellSources as Record<string, Record<string, { sourceId: ID; locator?: string }[]>>)) {
+      for (const [cid, refs] of Object.entries(cols ?? {})) for (const r of refs ?? []) out.push({ id: r.sourceId, locator: r.locator, where: d.columns?.find((c: any) => c.id === cid)?.name ?? 'cell' });
+    }
+  }
   walkStrings(d, (s) => {
     if (!s.includes('@[')) return;
     for (const m of s.matchAll(CITE_RE)) out.push({ id: m[2], where: excerpt(b) });

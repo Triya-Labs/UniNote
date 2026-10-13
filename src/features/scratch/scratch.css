@@ -164,7 +164,7 @@
   flex-wrap: wrap;
   gap: 6px;
   padding-top: 8px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px dashed var(--line-muted);
 }
 .sc-ind {
   display: flex;
@@ -263,6 +263,7 @@
 }
 .sc-picklist.tall {
   max-height: 46vh;
+  max-height: 46dvh;
 }
 .sc-pick {
   display: flex;

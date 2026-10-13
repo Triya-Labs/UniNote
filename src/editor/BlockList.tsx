@@ -126,6 +126,40 @@ const BlockShell = memo(function BlockShell({ block, page, pageEditable, focus, 
     return () => clearTimeout(t);
   }, [flash]);
 
+  // Keys that work on every block type: Alt+↑/↓ move, Ctrl+D duplicates, Delete/Backspace on the shell itself removes.
+  // Blocks with their own editors (text, calc) handle Alt+↑/↓ themselves and prevent the default, so nothing runs twice.
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || e.nativeEvent.defaultPrevented || !editable || ctx.embedded) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const shell = e.currentTarget;
+    const onShell = e.target === shell;
+    if (e.altKey && !mod && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const was = document.activeElement as HTMLElement | null;
+      moveBlockBy(page.id, block.id, e.key === 'ArrowUp' ? -1 : 1);
+      // Moving the node in the DOM drops focus; put it back where it was.
+      requestAnimationFrame(() => {
+        const el = was && shell.contains(was) ? was : shell;
+        if (document.activeElement !== el) el.focus({ preventScroll: true });
+        shell.scrollIntoView({ block: 'nearest' });
+      });
+    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      e.stopPropagation();
+      duplicateBlock(page.id, block.id);
+    } else if (onShell && e.key === 'Enter') {
+      // Enter on the outline steps into the block's first control (the text, a cell, a button).
+      const first = shell.querySelector<HTMLElement>('.block-body :is(textarea,input,select,button:not([disabled]),[tabindex="0"],[contenteditable="true"])');
+      if (first) { e.preventDefault(); first.focus(); }
+    } else if (onShell && (e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault();
+      const next = (shell.previousElementSibling ?? shell.nextElementSibling) as HTMLElement | null;
+      removeBlock(page.id, block.id, { focusPrev: true });
+      requestAnimationFrame(() => { if (document.activeElement === document.body && next?.classList.contains('block')) next.focus(); });
+    }
+  };
+
   if (!def) return <div className="block-missing">Unknown block “{block.type}”</div>;
   const Comp = def.Component;
   const wide = block.wide ?? def.wide ?? false;
@@ -136,6 +170,9 @@ const BlockShell = memo(function BlockShell({ block, page, pageEditable, focus, 
       id={'b-' + block.id}
       data-block={block.id}
       data-type={block.type}
+      tabIndex={ctx.embedded ? undefined : 0}
+      aria-label={ctx.embedded ? undefined : `${def.label} block`}
+      onKeyDown={onKeyDown}
       className={
         'block' + (wide ? ' wide' : '') + (flash ? ' flash' : '') + (dropMark ? ' drop-' + dropMark : '') +
         (menuAt ? ' menu-open' : '') + (!editable && pageEditable ? ' locked' : '')

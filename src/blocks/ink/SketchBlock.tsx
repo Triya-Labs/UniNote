@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { downscaleImage } from '../../util/image';
 import { Undo2, Redo2, MoreHorizontal, ImagePlus, ImageOff, Download, Trash2, Grid3x3, ChevronDown } from 'lucide-react';
 import type { BlockProps } from '../../editor/types';
 import type { InkStroke, SketchData } from '../../types';
@@ -72,7 +73,8 @@ export function SketchBlock({ block, page, editable, update, focus, clearFocus, 
 
   const setBg = async (f: File | undefined) => {
     if (!f) return;
-    const id = await putFile(f, f.name || 'sketch-background');
+    const small = await downscaleImage(f);
+    const id = await putFile(small, (small as File).name || f.name || 'sketch-background');
     update({ bg: id });
     toast('Photo set as the sketch background');
   };

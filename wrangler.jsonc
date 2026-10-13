@@ -1,0 +1,16 @@
+// Cloudflare Workers configuration: serves the built PWA as static assets (no Worker code).
+// Workers Builds runs `npm run build` then `npx wrangler deploy`; this file tells Wrangler what to deploy.
+// BASE stays "/" because the Worker serves the app from the root of its hostname.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "uninote",
+  "compatibility_date": "2025-09-01",
+  // Wrangler runs this before deploying, so the deploy works even when the hosted build has no build step of its own.
+  "build": { "command": "npm run build", "watch_dir": "src" },
+  "assets": {
+    "directory": "./dist",
+    // Unknown paths get index.html (the app has no server routes); files keep their own URLs.
+    "not_found_handling": "single-page-application",
+    "html_handling": "auto-trailing-slash"
+  }
+}

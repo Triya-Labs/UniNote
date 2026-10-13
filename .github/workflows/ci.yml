@@ -3,10 +3,10 @@ name: CI
 on:
   pull_request:
   push:
-    branches-ignore: [main]
+    branches: ['**']
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,4 +15,39 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
       - run: npm run build
+        env:
+          BASE: ${{ vars.UNINOTE_BASE || '/' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 14
+
+  smoke:
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Walk every seeded page and route in headless Chromium (desktop + phone)
+        run: |
+          npx vite --port 5173 --strictPort > dev.log 2>&1 &
+          for i in $(seq 1 30); do sleep 1; curl -sf http://localhost:5173/ > /dev/null && break; done
+          mkdir -p qa/desktop qa/phone
+          node scripts/qa.mjs http://localhost:5173/ qa/desktop 1440 960 | tee qa/desktop.log
+          node scripts/qa.mjs http://localhost:5173/ qa/phone 390 844 | tee qa/phone.log
+          grep -q '^no errors$' qa/desktop.log && grep -q '^no errors$' qa/phone.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-screenshots
+          path: qa
+          retention-days: 7

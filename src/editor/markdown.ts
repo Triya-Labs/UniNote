@@ -20,6 +20,8 @@ export function pageToMarkdown(page: Page): string {
     `created: ${new Date(page.createdAt).toISOString()}`, `updated: ${new Date(page.updatedAt).toISOString()}`];
   if (page.tags.length) fm.push(`tags: [${page.tags.join(', ')}]`);
   for (const [k, v] of Object.entries(page.header)) if (v) fm.push(`${JSON.stringify(k)}: ${JSON.stringify(v)}`);
+  // Notebook-defined typed properties travel as "prop.<key>" so they round-trip through Markdown.
+  for (const [k, v] of Object.entries(page.props ?? {})) if (v && !k.startsWith('uninote.')) fm.push(`${JSON.stringify('prop.' + k)}: ${JSON.stringify(v)}`);
   fm.push('---', '', `# ${page.title || 'Untitled'}`, '');
   return fm.join('\n') + page.blocks.map((b) => blockToMarkdown(b, page)).join('\n\n') + '\n';
 }

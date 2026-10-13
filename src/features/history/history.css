@@ -843,7 +843,7 @@ button.cmp-move:hover {
   }
   .cmp-cell + .cmp-cell {
     border-left: 0;
-    border-top: 1px dashed var(--line);
+    border-top: 1px dashed var(--line-muted, var(--line));
   }
   .cmp-cell {
     padding: 8px 12px;

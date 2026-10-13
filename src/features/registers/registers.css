@@ -52,7 +52,7 @@
   transition: background var(--dur), opacity var(--dur);
 }
 .reg-row + .reg-row {
-  border-top: 1px dashed var(--line);
+  border-top: 1px dashed var(--line-muted, var(--line));
 }
 .reg-row.tone-violet { --tone: var(--violet); --tone-soft: var(--violet-soft); }
 .reg-row.tone-teal { --tone: var(--teal); --tone-soft: var(--teal-soft); }
@@ -128,7 +128,7 @@
   animation: fade-in var(--dur-slow) var(--ease);
 }
 .act-row + .act-row {
-  border-top: 1px dashed var(--line);
+  border-top: 1px dashed var(--line-muted, var(--line));
 }
 .act-row:hover {
   background: var(--paper-2);

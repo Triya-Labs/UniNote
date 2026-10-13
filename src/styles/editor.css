@@ -1088,3 +1088,44 @@ mark {
     margin-left: 0;
   }
 }
+
+/* ---------------------------------------------------------------- page properties, status stamp meta, section sheet toggle */
+.title-block.props .tb-input[type='date'],
+.title-block.props select.tb-input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.status-stamp .st-meta {
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid currentColor;
+  opacity: 0.75;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.section .section-sheet.hollow {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.section:hover .section-sheet.hollow,
+.section:focus-within .section-sheet.hollow,
+.section .section-sheet.hollow:focus-visible {
+  opacity: 1;
+}
+
+/* Keyboard: every block shell is a tab stop (Alt+↑/↓ move, Ctrl+D duplicate, Del delete). */
+.block:focus {
+  outline: none;
+}
+.block:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+.block:focus-visible > .gutter {
+  opacity: 1;
+}

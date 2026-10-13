@@ -299,6 +299,39 @@
   transform: scale(1.18);
 }
 
+/* ink layer (InkSurface over each page; strokes in page-relative units) */
+.pdf-page .pdf-ink {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  /* PDF pages are white whatever the theme: black ink stays black and labels knock out against white. */
+  --pen-ink: #1c2230;
+  --paper: #fff;
+}
+.pdf-page .pdf-ink .ink-svg {
+  width: 100%;
+  height: 100%;
+}
+.pdf-page .pdf-ink.passive {
+  pointer-events: none;
+}
+.pdf-page .pdf-ink.passive .ink-seltools {
+  display: none;
+}
+.pdf-pane[data-ink='on'] .pdf-text {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pdf-ink-btn {
+  flex-shrink: 0;
+  gap: 5px;
+}
+.pdf-ink-btn[aria-pressed='true'] {
+  background: var(--accent-soft-2);
+  color: var(--accent);
+}
+
 /* clip tool */
 .pdf-pane[data-mode='clip'] .pdf-text {
   pointer-events: none;

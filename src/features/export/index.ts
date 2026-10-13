@@ -15,6 +15,21 @@ export { parseMarkdown } from './markdown';
 export { sourcesToBibtex } from './bibtex';
 export { pickFile } from './files';
 
+export { exportPageLatex } from './latex';
+export { writeXlsx, readXlsx, tableToSheet, sheetToTableData, XLSX_MIME } from './xlsx';
+
+/** Page → Word (.docx). The docx library loads on first use. */
+export async function exportPageDocx(page: Page) {
+  await flush();
+  const p = useStore.getState().pages[page.id] ?? page;
+  toast('Preparing Word document…');
+  const { buildPageDocx } = await import('./docx');
+  const nb = useStore.getState().notebooks[p.notebookId];
+  const blob = await buildPageDocx(p, { notebook: nb });
+  download(slug(p.title) + '.docx', blob, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  toast('Exported as Word (.docx)');
+}
+
 /** Page → Markdown. With attachments or drawings: a .zip of page.md + attachments/…; otherwise a .md file. */
 export async function exportPageMarkdown(page: Page) {
   await flush();

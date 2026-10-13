@@ -30,7 +30,7 @@
   overflow: hidden;
 }
 .app > .topbar {
-  height: calc(var(--topbar-h) + env(safe-area-inset-top));
+  height: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
   flex-shrink: 0;
 }
 .app > .body {
@@ -48,7 +48,7 @@
   align-items: center;
   gap: 4px;
   padding: 0 10px;
-  padding-top: env(safe-area-inset-top);
+  padding-top: env(safe-area-inset-top, 0px);
   background: var(--bg);
   border-bottom: var(--stroke-w) solid var(--line);
   z-index: 30;
@@ -435,7 +435,7 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
   border-top: var(--stroke-w) solid var(--line);
 }
 
@@ -869,7 +869,7 @@ button.st-item:hover {
   justify-content: space-between;
   gap: 10px;
   padding: 5px 0;
-  border-bottom: 1px dashed var(--line);
+  border-bottom: 1px dashed var(--line-muted);
 }
 .sc-keys {
   display: inline-flex;
@@ -951,12 +951,17 @@ button.st-item:hover {
   .sidebar {
     width: min(88vw, 340px);
   }
+  /* Bottom sheet. It lives inside .body, which ends at the bottom bar, so the bottom bar (not the sheet)
+     clears the home indicator; the sheet only needs to stay under the top bar. */
   .context {
     top: auto;
     left: 0;
     right: 0;
     width: auto;
-    height: 72%;
+    height: 72vh;
+    height: min(72dvh, calc(100dvh - var(--topbar-h, 50px)));
+    max-height: calc(100vh - var(--topbar-h, 50px));
+    max-height: calc(100dvh - var(--topbar-h, 50px));
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     border-left: 0;
     transform: translateY(104%);
@@ -964,13 +969,30 @@ button.st-item:hover {
   .context.open {
     transform: none;
   }
+  /* 44px touch target; the visible pill is drawn inside it */
   .ctx-grip {
     display: block !important;
+    position: relative;
+    flex-shrink: 0;
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .ctx-grip::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 10px;
     width: 40px;
     height: 5px;
-    margin: 8px auto 2px;
+    margin-left: -20px;
     border-radius: 3px;
     background: var(--line-2);
+  }
+  .ctx-body {
+    padding-bottom: calc(12px + var(--kb, 0px));
   }
   .tab-label {
     display: none;
@@ -979,8 +1001,8 @@ button.st-item:hover {
     display: flex;
     align-items: center;
     justify-content: space-around;
-    height: calc(62px + env(safe-area-inset-bottom));
-    padding: 0 6px env(safe-area-inset-bottom);
+    height: calc(62px + env(safe-area-inset-bottom, 0px));
+    padding: 0 6px env(safe-area-inset-bottom, 0px);
     background: var(--panel);
     border-top: var(--stroke-w) solid var(--line);
     z-index: 40;
@@ -1022,16 +1044,29 @@ button.st-item:hover {
   .bb-capture:active {
     transform: scale(0.92);
   }
+  /* Fixed bottom elements ride above the on-screen keyboard (--kb is 0 when it is closed). */
   .install-nudge {
     left: 12px;
     right: 12px;
-    bottom: 80px;
+    bottom: calc(80px + var(--kb, 0px));
   }
   .toasts {
-    bottom: 84px;
+    bottom: calc(84px + var(--kb, 0px));
+    width: calc(100vw - 24px);
+  }
+  .toast {
+    width: 100%;
   }
   .view {
-    padding: 20px 16px 60px;
+    padding: 20px 16px calc(60px + var(--kb, 0px));
+  }
+  /* The bottom bar is not raised (iOS hides it under the keyboard); the scroll containers get the room
+     instead so the caret can always scroll clear of the keyboard. */
+  .body .page-scroll {
+    padding-bottom: calc(100px + var(--kb, 0px));
+  }
+  .body .sb-scroll {
+    padding-bottom: calc(16px + var(--kb, 0px));
   }
   .view-head h1 {
     font-size: 24px;
@@ -1052,9 +1087,82 @@ button.st-item:hover {
 }
 
 [data-field='true'] .bottombar {
-  height: calc(76px + env(safe-area-inset-bottom));
+  height: calc(76px + env(safe-area-inset-bottom, 0px));
 }
 [data-field='true'] .bb-capture {
   width: 72px;
   height: 72px;
+}
+
+/* ---------------------------------------------------------------- crash, boot error and tab overlays */
+.crash {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--paper, #f6f3ec);
+  color: var(--ink, #1c1c1c);
+}
+.crash-view {
+  min-height: 60vh;
+  min-height: 60dvh;
+  align-content: center;
+}
+.crash-view h2 {
+  margin: 0 0 8px;
+}
+.crash-card {
+  max-width: 520px;
+  width: 100%;
+  padding: 26px 26px 22px;
+  border-radius: 16px;
+  background: var(--panel, #fff);
+  border: var(--stroke-w, 1px) solid var(--line, #ddd);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.crash-card h1 {
+  font: 600 22px/1.2 var(--font-serif, serif);
+  margin: 4px 0 0;
+}
+.crash-msg {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--paper-2, #f1ede4);
+  font: 12px/1.45 var(--font-mono, monospace);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow: auto;
+}
+.tab-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(20, 24, 30, 0.55);
+  backdrop-filter: blur(3px);
+}
+/* phone: one state icon in the top bar (the status strip is hidden there) */
+.st-phone {
+  display: none;
+}
+.st-phone.amber svg { color: var(--amber); }
+.st-phone.red svg { color: var(--red); }
+.st-phone.green svg { color: var(--green); }
+@media (max-width: 700px) {
+  .st-phone {
+    display: inline-flex;
+  }
+}
+
+/* Keyboard rows in the sidebar: notebook title (Enter: overview, Space/←/→: fold) and page links show their focus. */
+.nb-title:focus-visible,
+.page-link:focus-visible {
+  outline-offset: -2px;
 }

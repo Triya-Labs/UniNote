@@ -928,3 +928,21 @@ button.cx-val:focus-visible {
   min-height: 36px;
   align-items: center;
 }
+
+/* amber note on a line that computed but deserves a second look (°C in a product, a unit that shadows a name) */
+.cx-warn {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: 320px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: var(--amber-soft, rgba(214, 150, 20, 0.14));
+  color: var(--amber);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+.cx-warn svg {
+  flex: none;
+  margin-top: 2px;
+}

@@ -173,6 +173,7 @@ export interface ChecklistItem {
   doneAt?: number;
   owner?: string;
   due?: string; // ISO date
+  indent?: number; // 0–4, Tab / Shift+Tab
 }
 export interface ChecklistData {
   items: ChecklistItem[];
@@ -213,6 +214,8 @@ export interface CalcData {
   refs?: Record<string, { pageId: ID; value: string; si?: number }>;
   /** Per-block "show the working" (overrides page.showWorking when set). */
   working?: boolean;
+  /** Lines whose result moved because an input elsewhere changed (the amber "changed" dot); cleared when the page is issued. */
+  ripple?: Record<string, true>;
 }
 
 export type ColumnType = 'text' | 'number' | 'date' | 'choice' | 'time' | 'formula';
@@ -232,6 +235,8 @@ export interface TableData {
   columns: TableColumn[];
   rows: { id: ID; cells: Record<ID, string> }[];
   totals?: boolean;
+  /** Per-cell sources: row id → column id → refs ("says who?" for a single value). */
+  cellSources?: Record<ID, Record<ID, SourceRef[]>>;
 }
 
 export interface DataLogData extends TableData {
@@ -427,6 +432,8 @@ export interface Source {
   /** PDF highlights; rects are [x, y, w, h] as fractions of the page width / height; page is 1-based. */
   highlights?: { id: ID; page: number; rects: number[][]; text: string; at: number; blockId?: ID; pageId?: ID }[];
   lastPage?: number; // last page read in the PDF reader
+  /** Ink drawn over the PDF in the reader: page number (1-based) → strokes in page-relative units (width 1000). */
+  ink?: Record<number, InkStroke[]>;
 }
 
 export interface SourceRef {

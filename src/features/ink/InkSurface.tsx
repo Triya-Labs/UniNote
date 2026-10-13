@@ -66,9 +66,17 @@ interface Props {
 
 type Hist = { past: InkStroke[][]; future: InkStroke[][] };
 const HISTORY = new Map<string, Hist>();
+const MAX_SURFACES = 40; // undo stacks kept per session; oldest surfaces are evicted
 const hist = (k: string) => {
   let h = HISTORY.get(k);
-  if (!h) { h = { past: [], future: [] }; HISTORY.set(k, h); }
+  if (!h) {
+    h = { past: [], future: [] };
+    HISTORY.set(k, h);
+    while (HISTORY.size > MAX_SURFACES) { const first = HISTORY.keys().next().value; if (first === undefined) break; HISTORY.delete(first); }
+  } else {
+    // Refresh insertion order so active surfaces are evicted last.
+    HISTORY.delete(k); HISTORY.set(k, h);
+  }
   return h;
 };
 
@@ -152,7 +160,11 @@ export const InkSurface = forwardRef<InkSurfaceHandle, Props>(function InkSurfac
     return () => el.removeEventListener('touchstart', ts);
   }, [active, editable]);
 
-  useEffect(() => () => { cancelAnimationFrame(raf.current); cancelAnimationFrame(momentum.current); }, []);
+  useEffect(() => () => {
+    cancelAnimationFrame(raf.current); cancelAnimationFrame(momentum.current);
+    // The palette's global undo must not reach a surface that is gone (deleted block, closed page).
+    if (lastSurface.current?.key === historyKey) lastSurface.current = null;
+  }, [historyKey]);
 
   // ---------------------------------------------------------------- history
 
@@ -274,11 +286,12 @@ export const InkSurface = forwardRef<InkSurfaceHandle, Props>(function InkSurfac
     if (!active) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (drag.current && drag.current.kind !== 'finger') return;
-    const barrelErase = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
+    // Eraser tip: button 5 / buttons 32. Barrel (side) button: button 2 / buttons 2 (Pointer Events).
+    const barrelErase = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0 || e.button === 2 || (e.buttons & 2) !== 0);
     e.preventDefault();
     e.stopPropagation();
     wrap.current?.focus({ preventScroll: true });
-    lastSurface.current = { undo, redo };
+    lastSurface.current = { undo, redo, key: historyKey };
     try { svg.setPointerCapture(e.pointerId); } catch { /* */ }
     ctm.current = svg.getScreenCTM()!.inverse();
     const p = toDesign(e);
