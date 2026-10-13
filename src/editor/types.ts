@@ -11,8 +11,10 @@ export interface BlockCtx {
   equationNumbers: Map<ID, number>;
   /** For numbered list items: the item's number */
   listNumber?: number;
-  /** True when rendered inside a mirror block, print view, history preview or compare */
+  /** True when rendered statically: print view, history preview, compare, search preview (no interactive chrome). */
   embedded?: boolean;
+  /** True when rendered inside a mirror block: fully editable (spec: "edit in either place"), but nested mirrors are not shown. */
+  mirror?: boolean;
   /** Print / static rendering — no interactive chrome */
   print?: boolean;
 }

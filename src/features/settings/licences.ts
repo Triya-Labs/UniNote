@@ -6,6 +6,8 @@ export const LICENCES: { name: string; licence: string; url: string }[] = [
   { name: 'pdf.js', licence: 'Apache-2.0', url: 'https://mozilla.github.io/pdf.js/' },
   { name: 'Dexie.js', licence: 'Apache-2.0', url: 'https://dexie.org' },
   { name: 'JSZip', licence: 'MIT', url: 'https://stuk.github.io/jszip/' },
+  { name: 'docx (Word export)', licence: 'MIT', url: 'https://docx.js.org' },
+  { name: 'mammoth (Word import)', licence: 'BSD-2-Clause', url: 'https://github.com/mwilliamson/mammoth.js' },
   { name: 'zustand', licence: 'MIT', url: 'https://github.com/pmndrs/zustand' },
   { name: 'Lucide icons', licence: 'ISC', url: 'https://lucide.dev' },
   { name: 'Workbox (service worker)', licence: 'MIT', url: 'https://developer.chrome.com/docs/workbox' },

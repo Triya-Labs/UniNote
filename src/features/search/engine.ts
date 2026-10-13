@@ -33,7 +33,7 @@ export interface SearchState {
 
 export interface SearchExtra {
   /** Extracted file text (PDF) and names by file id, loaded asynchronously when the palette opens. */
-  files?: Map<ID, { name: string; text?: string }>;
+  files?: Map<ID, { name: string; text?: string; /** text.toLowerCase(), computed once (multi-MB PDFs are searched per keystroke) */ lower?: string }>;
   decimal?: '.' | ',';
   /** Max number of hits returned (default 400). */
   limit?: number;
@@ -573,7 +573,7 @@ function blockHasTerm(b: BlockIdx, m: TermM, files?: SearchExtra['files']): bool
     const f = files.get(b.fileId);
     if (f) {
       if (m.forms.some((x) => f.name.toLowerCase().includes(x))) return true;
-      if (f.text && m.forms.some((x) => f.text!.toLowerCase().includes(x))) return true;
+      if (f.text) { const low = f.lower ?? (f.lower = f.text.toLowerCase()); if (m.forms.some((x) => low.includes(x))) return true; }
     }
   }
   return false;
@@ -885,8 +885,10 @@ export function search(query: string | ParsedQuery, state: SearchState, extra: S
     for (const src of Object.values(state.sources)) {
       if (src.vaultId !== state.vaultId) continue;
       const base = [src.identifier, src.title, src.authors, src.year, src.publisher, src.summary, src.instrument].filter(Boolean).join(' · ');
-      const pdf = src.fileId ? extra.files?.get(src.fileId)?.text ?? '' : '';
-      const hay = (base + ' ' + pdf).toLowerCase();
+      const fe = src.fileId ? extra.files?.get(src.fileId) : undefined;
+      const pdf = fe?.text ?? '';
+      const pdfLow = fe?.text ? (fe.lower ?? (fe.lower = fe.text.toLowerCase())) : '';
+      const hay = base.toLowerCase() + ' ' + pdfLow;
       if (!tms.every((m) => m.forms.some((f) => hay.includes(f)))) continue;
       const inBase = tms.every((m) => m.forms.some((f) => base.toLowerCase().includes(f)));
       const sn = makeSnippet(inBase ? base : base + ' — ' + pdf.replace(/\s+/g, ' '), allForms, false);

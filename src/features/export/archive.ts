@@ -7,7 +7,10 @@ import {
   currentPageId, navigate
 } from '../../store';
 import { ask, confirmDialog } from '../../ui/Dialogs';
-import { download, slug } from '../../util/misc';
+import { download, slug, fmtBytes } from '../../util/misc';
+
+/** Above this many bytes of attachments the in-memory zip path gets a warning first. */
+const BIG_ARCHIVE = 400 * 1024 * 1024;
 import { uid } from '../../util/id';
 import { attachmentPath, safeName, dateStamp, fileExt } from './files';
 import { pageMarkdownWithAssets, parseMarkdown, type ParsedMd } from './markdown';
@@ -75,6 +78,16 @@ export async function exportVault(opts: { silent?: boolean } = {}): Promise<Blob
     pageIds.length ? db.revisions.where('pageId').anyOf(pageIds).toArray() : Promise.resolve([] as Revision[])
   ]);
   const now = Date.now();
+  // The archive is built in memory (JSZip). Warn before a size that phones and tabs routinely cannot hold.
+  const totalBytes = files.reduce((n, f) => n + (f.size || 0), 0);
+  if (totalBytes > BIG_ARCHIVE && !opts.silent) {
+    const ok = await confirmDialog({
+      title: 'Large backup',
+      message: `Attachments add up to ${fmtBytes(totalBytes)}. The archive is assembled in memory, which can fail on phones or low-memory devices. Continue? (Tip: export notebooks separately, or remove unused attachments in Settings → Storage.)`,
+      confirm: 'Export anyway'
+    });
+    if (!ok) return null;
+  }
   const zip = new JSZip();
   const data: VaultArchive = {
     format: VAULT_FORMAT, version: 1, app: 'UniNote', exportedAt: now,
@@ -107,7 +120,14 @@ export async function exportVault(opts: { silent?: boolean } = {}): Promise<Blob
   }
   zip.file('library.bib', sourcesToBibtex(sources));
   zip.file('README.txt', README(v, now));
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/zip' });
+  let blob: Blob;
+  try {
+    blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/zip' });
+  } catch (e) {
+    console.error('[UniNote] backup failed', e);
+    toast('The backup could not be assembled (out of memory?). Try exporting notebooks one at a time.', { tone: 'err', sticky: true, action: { label: 'OK', run: () => {} } });
+    return null;
+  }
   download(`UniNote-${slug(v.name)}-${dateStamp(now)}.zip`, blob, 'application/zip');
   updateSettings({ lastBackupAt: now });
   if (!opts.silent) toast(`Vault backed up: ${pages.length} pages, ${revisions.length} revisions, ${files.length} files`, { tone: 'ok' });
@@ -140,11 +160,20 @@ export async function importAny(file: File, notebookId?: ID) {
 
 /** Restore a vault archive, or import a zip of Markdown files as notebooks. */
 export async function importArchive(file: File) {
+  if (file.size > BIG_ARCHIVE) {
+    const ok = await confirmDialog({
+      title: 'Large archive',
+      message: `“${file.name}” is ${fmtBytes(file.size)}. Restoring reads every attachment into memory first, which can fail on phones or low-memory devices. Continue?`,
+      confirm: 'Restore anyway'
+    });
+    if (!ok) return;
+  }
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(file);
-  } catch {
-    toast('That file is not a readable .zip archive.', { tone: 'err' });
+  } catch (e) {
+    console.error('[UniNote] archive open failed', e);
+    toast(/memory|allocation|array buffer/i.test(String((e as any)?.message ?? e)) ? 'The archive is too large to open in this browser.' : 'That file is not a readable .zip archive.', { tone: 'err' });
     return;
   }
   const vj = zip.file('vault.json') ?? zip.file(/(^|\/)vault\.json$/)[0];

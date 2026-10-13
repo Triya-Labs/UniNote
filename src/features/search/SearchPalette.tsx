@@ -91,7 +91,7 @@ function Palette() {
     let alive = true;
     db.files.where('vaultId').equals(data.vaultId).toArray().then((fs) => {
       if (!alive) return;
-      setFiles(new Map(fs.map((f) => [f.id, { name: f.name, text: f.text }])));
+      setFiles(new Map(fs.map((f) => [f.id, { name: f.name, text: f.text, lower: f.text?.toLowerCase() }])));
     }).catch(() => {});
     return () => { alive = false; };
   }, [data.vaultId]);

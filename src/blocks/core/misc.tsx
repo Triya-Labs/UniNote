@@ -254,7 +254,7 @@ export function MirrorBlock({ block, editable, update, ctx }: BlockProps<MirrorD
     return origin && b ? { page: origin, block: b } : null;
   }, [origin, d.blockId]);
   const [q, setQ] = useState('');
-  if (ctx.embedded) return <div className="muted small">Mirror (nested mirrors are not shown)</div>;
+  if (ctx.embedded || ctx.mirror) return <div className="muted small">Mirror (nested mirrors are not shown)</div>;
   if (!hit) {
     const all = vaultPages().flatMap((p) => p.blocks.filter((b) => b.type !== 'mirror').map((b) => ({ p, b })));
     const ql = q.toLowerCase();
@@ -290,7 +290,7 @@ export function MirrorBlock({ block, editable, update, ctx }: BlockProps<MirrorD
           update={(patch: any) => updateBlock(hit.page.id, hit.block.id, patch)}
           focus={null}
           clearFocus={() => {}}
-          ctx={{ ...ctx, embedded: true }}
+          ctx={{ ...ctx, mirror: true }}
         />
       )}
     </div>
