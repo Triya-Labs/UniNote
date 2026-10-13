@@ -2,7 +2,7 @@
 // Keyboard: arrows move · Shift+arrows extend · Enter/F2 edit · type to replace · Tab/Shift+Tab across ·
 // Enter moves down (Data log: across, then records a new reading) · Esc cancels · Del clears · Ctrl+C/X/V.
 import {
-  forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent as RKE
 } from 'react';
 import {
@@ -84,7 +84,8 @@ function normaliseFor(col: TableColumn, text: string, decimal: Decimal): { value
   }
 }
 
-export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, editable, isStatic, update, mode, sigFigs, onRecord }, ref) {
+// memo: the grid re-renders only when its own block data (or the editing flags) change, not on every page edit.
+export const Grid = memo(forwardRef<GridHandle, GridProps>(function Grid({ data, editable, isStatic, update, mode, sigFigs, onRecord }, ref) {
   const st = useSettings();
   const decimal: Decimal = st.decimal ?? '.';
   const sig = sigFigs ?? st.sigFigs ?? 4;
@@ -892,7 +893,7 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ data, edit
       )}
     </div>
   );
-});
+}));
 
 // ------------------------------------------------------------------ cells
 

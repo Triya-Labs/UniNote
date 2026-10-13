@@ -246,7 +246,7 @@ Engine bugs found: frozen results are not re-parsed under decimal-comma locale (
 | **WP1 Go-live hardening** | A-1 … A-16 ✅ done · B-1 … B-17, D-2 next | 3–4 weeks | 88 % (unchanged, but shippable) |
 | **WP2 Engineers' daily gaps** | C-1 typed properties, C-7 MathML, C-8 keyboard, C-9/C-10/C-11/C-15/C-16, D-7 ✅ done | 2–3 weeks | ≈ 92 % |
 | **WP3 Getting things out** | C-2 Word, C-3 Excel, C-13 LaTeX page export, C-12 mirrors, D-3, D-6 ✅ done | 2 weeks | ≈ 95 % |
-| **WP4 Pen and field** | C-4 PDF ink, C-5 tablet margin ink, C-6 share files, C-14 undo, D-1, D-4, D-5, D-8 | 2–3 weeks | ≈ 97 % |
+| **WP4 Pen and field** | C-4 PDF ink, C-5 tablet margin ink, C-6 share files, C-14 undo, D-1, D-4, D-5, D-8 ✅ done | 2–3 weeks | ≈ 97 % |
 
 Suggested public rollout: ship WP1 as a **beta** behind the platform URL (users can already do everything in Flows B–G), then WP2 before calling it general availability. WP3 and WP4 can follow as updates; the service-worker prompt flow from A-5 makes updates safe.
 

@@ -186,8 +186,14 @@ const dirtyPages = new Set<ID>();
 const dirtyNotebooks = new Set<ID>();
 const dirtySources = new Set<ID>();
 let flushTimer: any = null;
-const lastSnapshot: Record<ID, { at: number; hash: string }> = {};
+/** What the last history snapshot of a page held. The object identities of title/blocks/header answer "did anything
+ *  move since?" on every 350 ms flush without serialising the page; the hash is computed only when it is needed. */
+interface SnapMark { at: number; title: string; blocks: Block[]; header: Record<string, string>; hash?: string }
+const lastSnapshot: Record<ID, SnapMark> = {};
 const SNAPSHOT_EVERY = 45_000;
+const markOf = (p: Page, at: number): SnapMark => ({ at, title: p.title, blocks: p.blocks, header: p.header });
+const sameObjects = (m: SnapMark, p: Page) => m.title === p.title && m.blocks === p.blocks && m.header === p.header;
+const hashOf = (m: SnapMark) => (m.hash ??= JSON.stringify([m.title, m.blocks, m.header]));
 
 function scheduleFlush() {
   set({ saveState: 'saving' });
@@ -250,11 +256,17 @@ async function autoPersist() {
 }
 
 async function maybeSnapshot(p: Page, force = false) {
-  const hash = JSON.stringify([p.title, p.blocks, p.header]);
   const last = lastSnapshot[p.id];
-  if (last && last.hash === hash) return;
+  // Cheap checks first: the same objects as the last snapshot, or still inside the snapshot interval — no serialising.
+  if (last && sameObjects(last, p)) return;
   if (!force && last && Date.now() - last.at < SNAPSHOT_EVERY) return;
-  lastSnapshot[p.id] = { at: Date.now(), hash };
+  const mark = markOf(p, Date.now());
+  if (last && hashOf(last) === hashOf(mark)) {
+    // Same content under new objects (e.g. an edit undone): remember the identities so the next flush is O(1).
+    lastSnapshot[p.id] = { ...mark, at: last.at, hash: last.hash };
+    return;
+  }
+  lastSnapshot[p.id] = mark;
   const snap: Snapshot = {
     id: uid(), pageId: p.id, at: Date.now(), title: p.title,
     blocks: structuredClone(p.blocks), header: { ...p.header }, author: settings().author
@@ -328,11 +340,13 @@ export async function emptyTrash(): Promise<{ pages: number; bytes: number }> {
 
 /** Keep the state a page had before its first edit this session, so nothing written earlier is lost. */
 function baselineSnapshot(p: Page) {
-  const hash = JSON.stringify([p.title, p.blocks, p.header]);
-  lastSnapshot[p.id] = { at: 0, hash };
+  // Only the identities are captured on the keystroke; the comparison with stored history (and the hash) runs
+  // when the query resolves, off the editing path.
+  const mark = markOf(p, 0);
+  lastSnapshot[p.id] = mark;
   db.snapshots.where('pageId').equals(p.id).sortBy('at').then((all) => {
     const last = all.at(-1);
-    if (last && JSON.stringify([last.title, last.blocks, last.header]) === hash) return;
+    if (last && JSON.stringify([last.title, last.blocks, last.header]) === hashOf(mark)) return;
     return db.snapshots.put({
       id: uid(), pageId: p.id, at: p.updatedAt, title: p.title,
       blocks: structuredClone(p.blocks), header: { ...p.header }, author: settings().author
@@ -387,8 +401,11 @@ export async function init() {
 
   window.addEventListener('online', () => set({ online: true }));
   window.addEventListener('offline', () => set({ online: false }));
-  refreshStorage();
+  // Not needed for first paint: the storage estimate waits for an idle moment.
+  whenIdle(() => { refreshStorage(); });
 }
+
+const whenIdle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 0));
 
 /** One-off data migrations that need the app (not just Dexie): hash plain-text PINs from the prototype. */
 async function migrateSettings(vaults: Vault[]) {
@@ -413,13 +430,16 @@ async function createSystemNotebooks(vaultId: ID) {
 }
 
 async function loadVault(vaults: Vault[], vaultId: ID) {
-  const [nbs, pages, sources, views, kinds, recents] = await Promise.all([
+  // Everything first paint needs in one round trip — the last page too, so the route is set in the same tick as
+  // ready: true and the app renders once, straight onto that page.
+  const [nbs, pages, sources, views, kinds, recents, lastMeta] = await Promise.all([
     db.notebooks.where('vaultId').equals(vaultId).toArray(),
     db.pages.where('vaultId').equals(vaultId).toArray(),
     db.sources.where('vaultId').equals(vaultId).toArray(),
     db.views.where('vaultId').equals(vaultId).toArray(),
     db.kinds.where('vaultId').equals(vaultId).toArray(),
-    db.meta.get('recents:' + vaultId)
+    db.meta.get('recents:' + vaultId),
+    db.meta.get('lastPage:' + vaultId)
   ]);
   const v = vaults.find((x) => x.id === vaultId)!;
   set({
@@ -434,7 +454,7 @@ async function loadVault(vaults: Vault[], vaultId: ID) {
     ready: true
   });
   // Open the last page used, or today's Journal.
-  const last = safeBoot ? undefined : (await db.meta.get('lastPage:' + vaultId))?.value;
+  const last = safeBoot ? undefined : lastMeta?.value;
   const target = last && get().pages[last] && !get().pages[last].trashed ? last : ensureJournal(isoDate());
   // Principle 1: a blinking cursor within two seconds — focus the last writable block of the page we open on.
   const tp = get().pages[target];

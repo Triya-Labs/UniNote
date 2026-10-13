@@ -111,9 +111,11 @@ export interface TableEval {
 
 const evalCache = new WeakMap<TableData, Map<string, TableEval>>();
 
-/** Evaluate every cell of a table (formula columns per row with the row's other columns as scope). Cached per data object. */
+/** Evaluate every cell of a table (formula columns per row with the row's other columns as scope).
+ *  Cached on (data object, decimal, sig): the data object only changes when the table itself is edited, so edits
+ *  elsewhere on the page never recompute it. */
 export function evalTable(data: TableData, decimal: Decimal = '.', sig = 4): TableEval {
-  const key = decimal + sig;
+  const key = decimal + '|' + sig;
   let m = evalCache.get(data);
   const hit = m?.get(key);
   if (hit) return hit;

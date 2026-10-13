@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MoreHorizontal, Lock, Stamp as StampIcon, FileDown, Printer, Copy, Trash2, Pin, PinOff, Layers, Grid3x3, GitCompare,
   BookmarkPlus, ShieldCheck, Send, Inbox, FolderInput, Ruler, Eye, EyeOff, AlertCircle, Tag, X, FilePlus2, Columns2, Hash, FileCode2,
@@ -39,17 +39,18 @@ export function PageView({ pageId, embedded = false }: { pageId: string; embedde
       <article className={'page' + (page.locked ? ' is-locked' : '') + (page.sealed ? ' is-sealed' : '')}>
         <PageHead page={page} embedded={embedded} />
         <BlockList page={page} editable={!page.locked} embedded={false} />
-        <PageFoot page={page} />
+        <PageFoot createdAt={page.createdAt} updatedAt={page.updatedAt} lat={page.capture?.place?.lat} lon={page.capture?.place?.lon} />
       </article>
     </div>
   );
 }
 
-function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
+// memo: the head re-renders when its page changes (every keystroke on this page), but not for other store traffic.
+const PageHead = memo(function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const focusId = useStore((s) => s.ui.focusBlockId);
   const nb = useStore((s) => s.notebooks[page.notebookId]);
-  const unsourced = useMemo(() => countUnsourced(page), [page]);
+  const unsourced = useMemo(() => countUnsourced(page), [page.blocks, page.unitSystem, page.sigFigs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [statusMenu, setStatusMenu] = useState<HTMLElement | null>(null);
   const KindIcon = kindIcon(page.kind);
@@ -234,7 +235,7 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
       {statusMenu && <Menu anchor={statusMenu} items={statusItems} onClose={() => setStatusMenu(null)} width={270} placement="bottom-end" />}
     </header>
   );
-}
+});
 
 function changeKind(page: Page, kind: Page['kind']) {
   const def = kindDef(kind);
@@ -260,7 +261,7 @@ function jumpToUnsourced(page: Page) {
 }
 
 /** Notebook-defined typed properties (Equipment no., Discipline, Sample ID …) as fields under the title block. */
-function PropFields({ page, defs, editable }: { page: Page; defs: PropertyDef[]; editable: boolean }) {
+const PropFields = memo(function PropFields({ page, defs, editable }: { page: Page; defs: PropertyDef[]; editable: boolean }) {
   if (!defs.length) return null;
   const set = (key: string, v: string) => putPage(page.id, { props: { ...page.props, [key]: v } });
   return (
@@ -284,9 +285,9 @@ function PropFields({ page, defs, editable }: { page: Page; defs: PropertyDef[];
       })}
     </div>
   );
-}
+});
 
-function Tags({ page, editable }: { page: Page; editable: boolean }) {
+const Tags = memo(function Tags({ page, editable }: { page: Page; editable: boolean }) {
   const [adding, setAdding] = useState(false);
   const [v, setV] = useState('');
   if (!page.tags.length && !editable) return null;
@@ -311,13 +312,13 @@ function Tags({ page, editable }: { page: Page; editable: boolean }) {
       ))}
     </div>
   );
-}
+});
 
-function PageFoot({ page }: { page: Page }) {
+const PageFoot = memo(function PageFoot({ createdAt, updatedAt, lat, lon }: { createdAt: number; updatedAt: number; lat?: number; lon?: number }) {
   return (
     <footer className="page-foot xs muted">
-      Created {isoDateTime(page.createdAt)} · Edited {relTime(page.updatedAt)}
-      {page.capture?.place && <> · 📍 {page.capture.place.lat.toFixed(4)}, {page.capture.place.lon.toFixed(4)}</>}
+      Created {isoDateTime(createdAt)} · Edited {relTime(updatedAt)}
+      {lat != null && lon != null && <> · 📍 {lat.toFixed(4)}, {lon.toFixed(4)}</>}
     </footer>
   );
-}
+});

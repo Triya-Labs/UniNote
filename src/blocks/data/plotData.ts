@@ -92,6 +92,13 @@ export function sample(f: (x: number) => number, a: number, b: number, xLog = fa
 }
 
 export function buildPlot(d: PlotData, page: Page, decimal: Decimal = '.'): PlotModel {
+  const tables = d.mode === 'function' ? [] : plottableTables(page);
+  return buildPlotFrom(d, tables.find((b) => b.id === d.tableBlockId), tables.length > 0, decimal);
+}
+
+/** buildPlot with its inputs spelled out, so a component can memoise on the plot data and the one table block it reads
+ *  (not on the whole page, which changes on every keystroke). */
+export function buildPlotFrom(d: PlotData, tb: Block<TableData> | undefined, hasTables: boolean, decimal: Decimal = '.'): PlotModel {
   const empty = (error: string): PlotModel => ({ series: [], xKind: 'number', xLabel: d.xLabel ?? 'x', yLabel: d.yLabel ?? 'y', xName: 'x', xUnit: '', fmtX: (x) => String(x), error });
   if (d.mode === 'function') {
     const fns = splitFns(d.fn);
@@ -114,8 +121,7 @@ export function buildPlot(d: PlotData, page: Page, decimal: Decimal = '.'): Plot
     };
   }
 
-  const tb = plottableTables(page).find((b) => b.id === d.tableBlockId);
-  if (!tb) return empty(plottableTables(page).length ? 'Choose a table or data log to plot' : 'Add a table or data log on this page to plot it');
+  if (!tb) return empty(hasTables ? 'Choose a table or data log to plot' : 'Add a table or data log on this page to plot it');
   const td = tb.data;
   const ev = evalTable(td, '.', 6);
   const xi = Math.max(0, td.columns.findIndex((c) => c.id === d.x));

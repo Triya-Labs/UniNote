@@ -1,12 +1,12 @@
-import { useMemo, useState } from 'react';
+import { memo, useState } from 'react';
 import {
   ChevronRight, ChevronLeft, Plus, Inbox, CalendarDays, Library, Search, Pin, Clock, MoreHorizontal, ClipboardList,
   ListTodo, Bookmark, Settings, Download, ChevronsUpDown, FolderPlus, Trash2, Pencil, FilePlus2, Check, X, PanelLeftClose
 } from 'lucide-react';
 import type { ID, Notebook, Page } from '../types';
 import {
-  useStore, vaultNotebooks, vaultPages, pageChildren, scratchPages, navigate, openJournal, setUI, createNotebook,
-  updateNotebook, deleteNotebook, movePage, trashPage, switchVault, createVault, deleteView, currentPageId
+  useStore, vaultNotebooks, navigate, openJournal, setUI, createNotebook,
+  updateNotebook, deleteNotebook, movePage, trashPage, switchVault, createVault, deleteView, currentPageId, type AppState
 } from '../store';
 import { kindIcon } from '../kinds';
 import { exportNotebook, exportNotebookHtml } from '../features/export';
@@ -17,30 +17,90 @@ import { isoDate, addDays, parseIso } from '../util/dates';
 
 const EMOJIS = ['📘', '📗', '📙', '📕', '🛠️', '⚙️', '🔬', '🧪', '⚡', '🏗️', '🔌', '💻', '📐', '🧭', '🚀', '🌊', '🔥', '🎓'];
 
+// ------------------------------------------------------------------ page-tree index
+// One pass over the pages map per store change (memoised on the map object) instead of every row filtering the whole
+// vault inside its own selector. Child lists keep their identity while their membership and order are unchanged;
+// each row reads its own page from the store by id, so a keystroke re-renders exactly one row — not the notebook,
+// not the tree.
+
+interface TreeIndex { children: Map<string, Page[]>; pinned: Page[]; scratch: number; days: Set<string> }
+const EMPTY: Page[] = [];
+const childKey = (notebookId: ID, parentId: ID | null | undefined) => notebookId + '/' + (parentId ?? '');
+const byOrder = (a: Page, b: Page) => a.order - b.order || a.createdAt - b.createdAt;
+const sameList = (a: Page[] | undefined, b: Page[]) => !!a && a.length === b.length && a.every((p, i) => p.id === b[i].id);
+let treePages: Record<ID, Page> | null = null;
+let treeVault = '';
+let tree: TreeIndex = { children: new Map(), pinned: EMPTY, scratch: 0, days: new Set() };
+
+/** Days a page touches (created, edited, journal date with content) — memoised per page object. */
+const dayMemo = new WeakMap<Page, string[]>();
+function pageDays(p: Page): string[] {
+  let d = dayMemo.get(p);
+  if (!d) {
+    d = [isoDate(p.createdAt), isoDate(p.updatedAt)];
+    if (p.journalDate && p.blocks.some((b) => b.data?.text || b.type !== 'text')) d.push(p.journalDate);
+    dayMemo.set(p, d);
+  }
+  return d;
+}
+
+function treeIndex(s: AppState): TreeIndex {
+  if (treePages === s.pages && treeVault === s.vaultId) return tree;
+  const scratchId = Object.values(s.notebooks).find((n) => n.vaultId === s.vaultId && n.system === 'scratch')?.id;
+  const children = new Map<string, Page[]>();
+  const pinned: Page[] = [];
+  const days = new Set<string>();
+  let scratch = 0;
+  for (const p of Object.values(s.pages)) {
+    if (p.vaultId !== s.vaultId || p.trashed) continue;
+    const k = childKey(p.notebookId, p.parentId);
+    let arr = children.get(k);
+    if (!arr) children.set(k, (arr = []));
+    arr.push(p);
+    if (p.pinned) pinned.push(p);
+    if (p.notebookId === scratchId) scratch++;
+    for (const d of pageDays(p)) days.add(d);
+  }
+  for (const [k, arr] of children) {
+    arr.sort(byOrder);
+    const prev = tree.children.get(k);
+    if (sameList(prev, arr)) children.set(k, prev!);
+  }
+  treePages = s.pages;
+  treeVault = s.vaultId;
+  tree = { children, pinned: sameList(tree.pinned, pinned) ? tree.pinned : pinned, scratch, days };
+  return tree;
+}
+
+const useChildren = (notebookId: ID, parentId: ID | null) =>
+  useStore((s) => treeIndex(s).children.get(childKey(notebookId, parentId)) ?? EMPTY);
+
 export function Sidebar() {
-  const ui = useStore((s) => s.ui);
-  const state = useStore();
-  const notebooks = vaultNotebooks(state).filter((n) => !n.system);
-  const pages = vaultPages(state);
-  const pinned = pages.filter((p) => p.pinned);
-  const recents = state.recents.map((id) => state.pages[id]).filter((p): p is Page => !!p && !p.trashed).slice(0, 6);
-  const scratchCount = scratchPages(state).length;
-  const curId = currentPageId(state);
+  const sidebarOpen = useStore((s) => s.ui.sidebarOpen);
+  const routeName = useStore((s) => s.ui.route.name);
+  const notebooks = useStore(useShallow((s) => vaultNotebooks(s).filter((n) => !n.system)));
+  const pinned = useStore((s) => treeIndex(s).pinned);
+  const recents = useStore(useShallow((s) => s.recents.filter((id) => s.pages[id] && !s.pages[id].trashed).slice(0, 6)));
+  const scratchCount = useStore((s) => treeIndex(s).scratch);
+  const curId = useStore(currentPageId);
+  const onJournal = useStore((s) => { const id = currentPageId(s); return !!id && s.pages[id]?.kind === 'journal'; });
+  const sourceCount = useStore((s) => { let n = 0; for (const x of Object.values(s.sources)) if (x.vaultId === s.vaultId) n++; return n; });
+  const views = useStore((s) => s.views);
   const [showRecent, setShowRecent] = useState(true);
 
   return (
-    <nav className={'sidebar' + (ui.sidebarOpen ? ' open' : '')} aria-label="Sidebar">
+    <nav className={'sidebar' + (sidebarOpen ? ' open' : '')} aria-label="Sidebar">
       <VaultSwitcher />
       <div className="sb-scroll">
         <div className="sb-group">
           <button className="sb-item" onClick={() => setUI({ searchOpen: true })}>
             <Search size={16} /> <span className="grow">Search</span> <kbd>Ctrl K</kbd>
           </button>
-          <button className={'sb-item' + (ui.route.name === 'scratch' ? ' active' : '')} onClick={() => navigate({ name: 'scratch' })}>
+          <button className={'sb-item' + (routeName === 'scratch' ? ' active' : '')} onClick={() => navigate({ name: 'scratch' })}>
             <Inbox size={16} /> <span className="grow">Scratch</span>
             {scratchCount > 0 && <span className="badge amber">{scratchCount}</span>}
           </button>
-          <button className={'sb-item' + (state.pages[curId ?? '']?.kind === 'journal' ? ' active' : '')} onClick={() => openJournal()}>
+          <button className={'sb-item' + (onJournal ? ' active' : '')} onClick={() => openJournal()}>
             <CalendarDays size={16} /> <span className="grow">Journal</span> <span className="xs muted">today</span>
           </button>
           <CalendarStrip />
@@ -49,7 +109,7 @@ export function Sidebar() {
         {pinned.length > 0 && (
           <div className="sb-group">
             <div className="sb-head"><Pin size={12} /> Pinned</div>
-            {pinned.map((p) => <PageRow key={p.id} page={p} depth={0} active={p.id === curId} flat />)}
+            {pinned.map((p) => <PageRow key={p.id} id={p.id} depth={0} active={p.id === curId} flat />)}
           </div>
         )}
 
@@ -58,7 +118,7 @@ export function Sidebar() {
             <button className="sb-head" onClick={() => setShowRecent(!showRecent)}>
               <Clock size={12} /> Recent <ChevronRight size={12} className={'chev' + (showRecent ? ' open' : '')} />
             </button>
-            {showRecent && recents.map((p) => <PageRow key={p.id} page={p} depth={0} active={p.id === curId} flat />)}
+            {showRecent && recents.map((id) => <PageRow key={id} id={id} depth={0} active={id === curId} flat />)}
           </div>
         )}
 
@@ -78,22 +138,22 @@ export function Sidebar() {
         </div>
 
         <div className="sb-group">
-          <button className={'sb-item' + (ui.route.name === 'library' ? ' active' : '')} onClick={() => navigate({ name: 'library' })}>
+          <button className={'sb-item' + (routeName === 'library' ? ' active' : '')} onClick={() => navigate({ name: 'library' })}>
             <Library size={16} /> <span className="grow">Library</span>
-            <span className="xs muted tnum">{Object.values(state.sources).filter((s) => s.vaultId === state.vaultId).length}</span>
+            <span className="xs muted tnum">{sourceCount}</span>
           </button>
-          <button className={'sb-item' + (ui.route.name === 'register' ? ' active' : '')} onClick={() => navigate({ name: 'register' })}>
+          <button className={'sb-item' + (routeName === 'register' ? ' active' : '')} onClick={() => navigate({ name: 'register' })}>
             <ClipboardList size={16} /> <span className="grow">Registers</span>
           </button>
-          <button className={'sb-item' + (ui.route.name === 'actions' ? ' active' : '')} onClick={() => navigate({ name: 'actions' })}>
+          <button className={'sb-item' + (routeName === 'actions' ? ' active' : '')} onClick={() => navigate({ name: 'actions' })}>
             <ListTodo size={16} /> <span className="grow">Actions</span>
           </button>
         </div>
 
-        {state.views.length > 0 && (
+        {views.length > 0 && (
           <div className="sb-group">
             <div className="sb-head"><Bookmark size={12} /> Saved views</div>
-            {state.views.map((v) => (
+            {views.map((v) => (
               <div key={v.id} className="sb-item-wrap">
                 <button className="sb-item" onClick={() => setUI({ searchOpen: true, searchQuery: v.query })}>
                   <Bookmark size={15} /> <span className="grow ellipsis">{v.name}</span>
@@ -105,7 +165,7 @@ export function Sidebar() {
         )}
       </div>
       <div className="sb-foot">
-        <button className={'sb-item' + (ui.route.name === 'settings' ? ' active' : '')} onClick={() => navigate({ name: 'settings' })}>
+        <button className={'sb-item' + (routeName === 'settings' ? ' active' : '')} onClick={() => navigate({ name: 'settings' })}>
           <Settings size={16} /> <span className="grow">Settings</span>
         </button>
         <button className="btn icon sm sb-collapse" title="Hide sidebar (Ctrl+\)" aria-label="Hide sidebar" onClick={() => setUI({ sidebarOpen: false })}>
@@ -143,23 +203,13 @@ function VaultSwitcher() {
 }
 
 function CalendarStrip() {
-  const pages = useStore((s) => s.pages);
-  const vaultId = useStore((s) => s.vaultId);
-  const route = useStore((s) => s.ui.route);
+  const sel = useStore((s) => (s.ui.route.name === 'day' ? s.ui.route.date : null));
   const [end, setEnd] = useState(isoDate());
   const days = Array.from({ length: 7 }, (_, i) => addDays(end, i - 6));
   const today = isoDate();
-  const active = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of Object.values(pages)) {
-      if (p.trashed || p.vaultId !== vaultId) continue;
-      set.add(isoDate(p.createdAt));
-      set.add(isoDate(p.updatedAt));
-      if (p.journalDate && p.blocks.some((b) => b.data?.text || b.type !== 'text')) set.add(p.journalDate);
-    }
-    return set;
-  }, [pages, vaultId]);
-  const sel = route.name === 'day' ? route.date : null;
+  // A primitive per visible week, so a keystroke elsewhere does not re-render the strip unless a day's dot changes.
+  const flags = useStore((s) => { const all = treeIndex(s).days; return days.map((d) => (all.has(d) ? '1' : '0')).join(''); });
+  const active = { has: (d: string) => flags[days.indexOf(d)] === '1' };
   return (
     <div className="cal-strip" role="group" aria-label="Calendar">
       <button className="cal-nav" aria-label="Earlier" onClick={() => setEnd(addDays(end, -7))}><ChevronLeft size={13} /></button>
@@ -183,13 +233,13 @@ function CalendarStrip() {
   );
 }
 
-function NotebookNode({ nb, curId }: { nb: Notebook; curId: ID | null }) {
+const NotebookNode = memo(function NotebookNode({ nb, curId }: { nb: Notebook; curId: ID | null }) {
   const [open, setOpen] = useState(() => {
     try { return localStorage.getItem('nb-open:' + nb.id) !== '0'; } catch { return true; }
   });
   const [at, setAt] = useState<HTMLElement | null>(null);
   const [over, setOver] = useState(false);
-  const pages = useStore(useShallow((s) => pageChildren(null, nb.id, s)));
+  const pages = useChildren(nb.id, null);
   const toggle = (to = !open) => {
     if (to === open) return;
     setOpen(to);
@@ -248,20 +298,22 @@ function NotebookNode({ nb, curId }: { nb: Notebook; curId: ID | null }) {
       </div>
       {open && (
         <div className="nb-pages">
-          {pages.map((p) => <PageRow key={p.id} page={p} depth={1} active={p.id === curId} curId={curId} />)}
+          {pages.map((p) => <PageRow key={p.id} id={p.id} depth={1} active={p.id === curId} curId={curId} />)}
           {!pages.length && <button className="sb-item xs muted" style={{ paddingLeft: 34 }} onClick={() => setUI({ newPageOpen: { notebookId: nb.id } })}>+ Add a page</button>}
         </div>
       )}
       {at && <Menu anchor={at} items={items} onClose={() => setAt(null)} />}
     </div>
   );
-}
+});
 
-function PageRow({ page, depth, active, flat, curId }: { page: Page; depth: number; active: boolean; flat?: boolean; curId?: ID | null }) {
-  const kids = useStore(useShallow((s) => (flat ? [] : pageChildren(page.id, page.notebookId, s))));
+const PageRow = memo(function PageRow({ id, depth, active, flat, curId }: { id: ID; depth: number; active: boolean; flat?: boolean; curId?: ID | null }) {
+  const page = useStore((s) => s.pages[id]);
+  const kids = useStore((s) => (flat || !page ? EMPTY : treeIndex(s).children.get(childKey(page.notebookId, page.id)) ?? EMPTY));
   const [open, setOpen] = useState(true);
   const [drop, setDrop] = useState<'into' | 'before' | null>(null);
   const [at, setAt] = useState<HTMLElement | null>(null);
+  if (!page || page.trashed) return null;
   const Icon = kindIcon(page.kind);
   const items: MenuEntry[] = [
     { label: 'Add sub-page', icon: FilePlus2, disabled: depth >= 2, onSelect: () => setUI({ newPageOpen: { notebookId: page.notebookId, parentId: page.id } }) },
@@ -313,8 +365,8 @@ function PageRow({ page, depth, active, flat, curId }: { page: Page; depth: numb
         {page.status !== 'draft' && <span className={'st-dot st-' + page.status} title={page.status} />}
         {!flat && <button className="sb-act" aria-label="Page menu" onClick={(e) => setAt(e.currentTarget)}><MoreHorizontal size={13} /></button>}
       </div>
-      {open && kids.map((k) => <PageRow key={k.id} page={k} depth={depth + 1} active={k.id === curId} curId={curId} />)}
+      {open && kids.map((k) => <PageRow key={k.id} id={k.id} depth={depth + 1} active={k.id === curId} curId={curId} />)}
       {at && <Menu anchor={at} items={items} onClose={() => setAt(null)} />}
     </>
   );
-}
+});

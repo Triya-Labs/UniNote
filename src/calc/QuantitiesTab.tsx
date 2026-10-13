@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, BookMarked, ChevronRight, Link2Off, Search, Calculator, CheckCircle2, XCircle, CircleDashed, ExternalLink, Snowflake } from 'lucide-react';
 import type { ID, Page } from '../types';
-import { useStore, openPage } from '../store';
+import { useStore, openPage, type AppState } from '../store';
 import { renderMath } from '../editor/inline';
 import { usePageEval, evaluatePage, nameText, nameTex, type CalcLine } from './engine';
 import { flashCalcLine } from './events';
@@ -9,6 +9,31 @@ import '../blocks/math/math.css';
 import './quantities.css';
 
 interface UsedBy { here: { name: string; blockId: ID; line: number }[]; pages: { page: Page; names: string[] }[] }
+
+/** Quantities a page borrows from other pages (@Page.name): target page id → name → borrowing lines. Memoised per
+ *  page object, so a keystroke elsewhere in the vault re-evaluates only the page that changed; null when the page
+ *  has no cross-page reference at all. */
+type Borrows = Map<ID, Map<string, string[]>> | null;
+const borrowMemo = new WeakMap<Page, Borrows>();
+function borrows(p: Page, st: AppState): Borrows {
+  const hit = borrowMemo.get(p);
+  if (hit !== undefined) return hit;
+  let out: Borrows = null;
+  if (p.blocks.some((b) => b.type === 'calc' && (b.data.source ?? '').includes('@'))) {
+    const other = evaluatePage(p, st);
+    for (const ls of other.blocks.values()) for (const l of ls) for (const r of l.refs) {
+      if (!r.pageId || r.prop) continue;
+      out ??= new Map();
+      let names = out.get(r.pageId);
+      if (!names) out.set(r.pageId, (names = new Map()));
+      const arr = names.get(r.name) ?? [];
+      arr.push(l.name ?? 'check');
+      names.set(r.name, arr);
+    }
+  }
+  borrowMemo.set(p, out);
+  return out;
+}
 
 /** Context-panel tab listing every named quantity on the page, grouped by calc block. */
 export function QuantitiesTab({ page }: { page: Page }) {
@@ -39,17 +64,9 @@ export function QuantitiesTab({ page }: { page: Page }) {
     for (const [blockId, ls] of pc.blocks) for (const l of ls) for (const dep of l.deps) get(dep).here.push({ name: l.name ?? (l.kind === 'check' ? 'check' : 'line'), blockId, line: l.i });
     const st = useStore.getState();
     for (const p of Object.values(pages)) {
-      if (p.id === page.id || p.trashed || p.vaultId !== page.vaultId || !p.blocks.some((b) => b.type === 'calc')) continue;
-      const src = p.blocks.filter((b) => b.type === 'calc').map((b) => b.data.source ?? '').join('\n');
-      if (!src.includes('@')) continue;
-      const other = evaluatePage(p, st);
-      const hits = new Map<string, string[]>();
-      for (const ls of other.blocks.values()) for (const l of ls) for (const r of l.refs) {
-        if (r.pageId !== page.id || r.prop) continue;
-        const arr = hits.get(r.name) ?? [];
-        arr.push(l.name ?? 'check');
-        hits.set(r.name, arr);
-      }
+      if (p.id === page.id || p.trashed || p.vaultId !== page.vaultId) continue;
+      const hits = borrows(p, st)?.get(page.id);
+      if (!hits) continue;
       for (const [nm, users] of hits) get(nm).pages.push({ page: p, names: users });
     }
     return m;

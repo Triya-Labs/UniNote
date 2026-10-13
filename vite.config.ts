@@ -52,6 +52,25 @@ export default defineConfig({
       }
     })
   ],
-  build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 4000,
+    rollupOptions: {
+      output: {
+        // Big, rarely-changing libraries in their own chunks (D-8): the service worker still precaches everything, so
+        // first-load bytes are unchanged, but the browser fetches them in parallel and a release that only touches app
+        // code leaves these hashes — and the user's cached copies — alone.
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[\\/]node_modules[\\/](mathjs|decimal\.js|complex\.js|fraction\.js|typed-function|javascript-natural-sort|escape-latex|seedrandom|tiny-emitter|@babel[\\/]runtime)[\\/]/.test(id)) return 'mathjs';
+          if (/[\\/]node_modules[\\/]katex[\\/]/.test(id)) return 'katex';
+          if (/[\\/]node_modules[\\/]jszip[\\/]/.test(id)) return 'jszip';
+          if (/[\\/]node_modules[\\/]pdfjs-dist[\\/]/.test(id)) return 'pdfjs';
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler|zustand)[\\/]/.test(id)) return 'react';
+          return undefined;
+        }
+      }
+    }
+  },
   worker: { format: 'es' }
 });

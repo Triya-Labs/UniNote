@@ -75,13 +75,24 @@ export function blockCitations(b: Block, pageId: ID): Citation[] {
   return out;
 }
 
-/** All citations on a page, in reading order. */
+const blockCiteMemo = new WeakMap<Block, Citation[]>();
+const pageCiteMemo = new WeakMap<Page, Citation[]>();
+
+/** All citations on a page, in reading order. Memoised per page object, and per block object underneath, so a
+ *  keystroke re-scans only the one block that changed. */
 export function pageCitations(page: Page): Citation[] {
+  const hit = pageCiteMemo.get(page);
+  if (hit) return hit;
   const out: Citation[] = [];
   for (const [k, v] of Object.entries(page.header ?? {})) {
     if (v && v.includes('@[')) for (const m of v.matchAll(CITE_RE)) out.push({ sourceId: m[2], pageId: page.id, where: 'header', detail: k, snippet: `${k}: ${m[1]}` });
   }
-  for (const b of page.blocks) out.push(...blockCitations(b, page.id));
+  for (const b of page.blocks) {
+    let bc = blockCiteMemo.get(b);
+    if (!bc) blockCiteMemo.set(b, (bc = blockCitations(b, page.id)));
+    out.push(...bc);
+  }
+  pageCiteMemo.set(page, out);
   return out;
 }
 
@@ -101,7 +112,8 @@ let cacheKey: Record<ID, Page> | null = null;
 let cacheVault = '';
 let cacheIndex = new Map<ID, Citation[]>();
 
-/** sourceId → every citation in the vault. Recomputed only when pages change. */
+/** sourceId → every citation in the vault. Re-assembled when the pages map changes, from per-page memoised lists
+ *  (so a keystroke costs one page scan, not the whole vault). */
 export function citationIndex(s: AppState = useStore.getState()): Map<ID, Citation[]> {
   if (cacheKey === s.pages && cacheVault === s.vaultId) return cacheIndex;
   const idx = new Map<ID, Citation[]>();
