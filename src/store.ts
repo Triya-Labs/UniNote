@@ -823,11 +823,79 @@ export function canEditPage(page: Page) {
   return !page.locked && !page.sealed;
 }
 
-function mutateBlocks(pageId: ID, fn: (blocks: Block[]) => Block[], opts: { touch?: boolean } = {}) {
+// ------------------------------------------------------------------ undo / redo (block operations)
+//
+// Text inside a block keeps the browser's own undo while it has focus. This stack covers everything else: inserting,
+// deleting, moving, duplicating, turning a block into another kind, data edits in tables/sketches, restores. Ctrl+Z
+// outside a text field (or the Undo command) steps back one entry; consecutive data edits to one block within a short
+// window are merged so an undo removes a whole gesture, not one keystroke.
+
+export interface UndoEntry { pageId: ID; before: Block[]; after: Block[]; label: string; at: number; blockId?: ID }
+const UNDO_MAX = 100;
+const COALESCE_MS = 1500;
+const undoStack: UndoEntry[] = [];
+const redoStack: UndoEntry[] = [];
+let applyingHistory = false;
+
+interface MutateOpts { touch?: boolean; /** false: do not record (bookkeeping writes); string: entry label */ undo?: string | false; /** merge with the previous entry for the same block */ coalesce?: boolean; blockId?: ID }
+
+function mutateBlocks(pageId: ID, fn: (blocks: Block[]) => Block[], opts: MutateOpts = {}) {
   const p = get().pages[pageId];
   if (!p) return;
-  putPage(pageId, { blocks: fn(p.blocks) }, opts);
+  const before = p.blocks;
+  const after = fn(before);
+  putPage(pageId, { blocks: after }, { touch: opts.touch });
+  if (applyingHistory || opts.undo === false || opts.touch === false || after === before) return;
+  const label = opts.undo ?? 'Edit';
+  const last = undoStack[undoStack.length - 1];
+  if (opts.coalesce && last && last.pageId === pageId && last.label === label && last.blockId === opts.blockId && Date.now() - last.at < COALESCE_MS) {
+    last.after = after;
+    last.at = Date.now();
+  } else {
+    undoStack.push({ pageId, before, after, label, at: Date.now(), blockId: opts.blockId });
+    if (undoStack.length > UNDO_MAX) undoStack.shift();
+  }
+  redoStack.length = 0;
 }
+
+export const canUndo = () => undoStack.length > 0;
+export const canRedo = () => redoStack.length > 0;
+export const undoLabel = () => undoStack[undoStack.length - 1]?.label;
+export const redoLabel = () => redoStack[redoStack.length - 1]?.label;
+
+function applyEntry(e: UndoEntry, blocks: Block[]): boolean {
+  const p = get().pages[e.pageId];
+  if (!p || p.trashed) { toast('That page no longer exists', { tone: 'warn' }); return false; }
+  if (p.locked) { lockedNotice(e.pageId); return false; }
+  if (!canWrite()) return false;
+  applyingHistory = true;
+  try { putPage(e.pageId, { blocks }); } finally { applyingHistory = false; }
+  if (currentPageId() !== e.pageId) navigate({ name: 'page', pageId: e.pageId });
+  return true;
+}
+
+/** Step back one block operation (Ctrl+Z outside text). Returns the label that was undone, or null. */
+export function undo(): string | null {
+  const e = undoStack.pop();
+  if (!e) { toast('Nothing to undo'); return null; }
+  if (!applyEntry(e, e.before)) { undoStack.push(e); return null; }
+  redoStack.push(e);
+  toast(`Undid: ${e.label}`, { action: { label: 'Redo', run: () => { redo(); } } });
+  return e.label;
+}
+
+/** Re-apply the last undone block operation (Ctrl+Shift+Z / Ctrl+Y). */
+export function redo(): string | null {
+  const e = redoStack.pop();
+  if (!e) { toast('Nothing to redo'); return null; }
+  if (!applyEntry(e, e.after)) { redoStack.push(e); return null; }
+  undoStack.push(e);
+  toast(`Redid: ${e.label}`);
+  return e.label;
+}
+
+/** Test/debug hook: clear both stacks. */
+export function clearHistoryStacks() { undoStack.length = 0; redoStack.length = 0; }
 
 export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, data?: any, opts: { focus?: boolean; before?: boolean } = {}): ID {
   const p = get().pages[pageId];
@@ -839,7 +907,7 @@ export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, dat
     const isAddendum = type === 'stamp' && data?.kind === 'addendum';
     const recent = p.blocks.some((x) => x.type === 'stamp' && x.data?.kind === 'addendum' && x.createdAt >= p.sealed!.at && Date.now() - x.createdAt < 30 * 60_000);
     const stamp = isAddendum || recent ? [] : [makeBlock('stamp', { kind: 'addendum', at: Date.now(), by: settings().author })];
-    mutateBlocks(pageId, (bs) => [...bs, ...stamp, b]);
+    mutateBlocks(pageId, (bs) => [...bs, ...stamp, b], { undo: 'Add block' });
   } else {
     const i = afterId ? p.blocks.findIndex((x) => x.id === afterId) : -1;
     const at = afterId == null ? (opts.before ? 0 : p.blocks.length) : i + (opts.before ? 0 : 1);
@@ -849,7 +917,7 @@ export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, dat
       const out = bs.slice();
       out.splice(at < 0 ? bs.length : at, 0, b);
       return out;
-    });
+    }, { undo: 'Add block' });
   }
   if (opts.focus !== false) setUI({ focusBlockId: b.id });
   return b.id;
@@ -868,7 +936,7 @@ export function insertBlocks(pageId: ID, afterId: ID | null, blocks: Block[]) {
     const out = bs.slice();
     out.splice(i + 1, 0, ...blocks);
     return out;
-  });
+  }, { undo: blocks.length === 1 ? 'Add block' : 'Add blocks' });
 }
 
 /** Update a block's data (shallow merge or functional). Marks it changed for revision tracking. */
@@ -880,7 +948,8 @@ export function updateBlock<T = any>(pageId: ID, blockId: ID, patch: Partial<T> 
   if (!canEditBlock(p, b)) { lockedNotice(pageId); return; }
   const pt = typeof patch === 'function' ? (patch as any)(b.data) : patch;
   mutateBlocks(pageId, (bs) =>
-    bs.map((x) => (x.id === blockId ? { ...x, data: { ...x.data, ...pt }, updatedAt: Date.now(), changed: p.statusLog.length > 0 ? true : x.changed } : x))
+    bs.map((x) => (x.id === blockId ? { ...x, data: { ...x.data, ...pt }, updatedAt: Date.now(), changed: p.statusLog.length > 0 ? true : x.changed } : x)),
+    { undo: `Edit ${b.type}`, coalesce: true, blockId }
   );
 }
 
@@ -891,7 +960,7 @@ export function patchBlock(pageId: ID, blockId: ID, patch: Partial<Block>, opts:
   const b = p?.blocks.find((x) => x.id === blockId);
   if (!p || !b) return;
   if (!canEditBlock(p, b) && !('margin' in patch && !p.locked)) { lockedNotice(pageId); return; }
-  mutateBlocks(pageId, (bs) => bs.map((x) => (x.id === blockId ? { ...x, ...patch, updatedAt: opts.touch === false ? x.updatedAt : Date.now() } : x)), opts);
+  mutateBlocks(pageId, (bs) => bs.map((x) => (x.id === blockId ? { ...x, ...patch, updatedAt: opts.touch === false ? x.updatedAt : Date.now() } : x)), { ...opts, undo: 'margin' in patch ? 'Margin ink' : 'sources' in patch ? 'Source' : 'Block setting', coalesce: 'margin' in patch, blockId });
 }
 
 export function replaceBlock(pageId: ID, blockId: ID, type: BlockType, data?: any) {
@@ -899,7 +968,7 @@ export function replaceBlock(pageId: ID, blockId: ID, type: BlockType, data?: an
   const b = p.blocks.find((x) => x.id === blockId);
   if (!b || !canEditBlock(p, b)) { lockedNotice(pageId); return; }
   const nb = { ...makeBlock(type, data), id: blockId, sources: b.sources, createdAt: b.createdAt };
-  mutateBlocks(pageId, (bs) => bs.map((x) => (x.id === blockId ? nb : x)));
+  mutateBlocks(pageId, (bs) => bs.map((x) => (x.id === blockId ? nb : x)), { undo: `Turn into ${type}` });
   setUI({ focusBlockId: blockId });
 }
 
@@ -912,10 +981,10 @@ export function removeBlock(pageId: ID, blockId: ID, opts: { focusPrev?: boolean
   mutateBlocks(pageId, (bs) => {
     const out = bs.filter((x) => x.id !== blockId);
     return out.length ? out : [makeBlock('text')];
-  });
+  }, { undo: `Delete ${removed.type}` });
   if (opts.focusPrev) setUI({ focusBlockId: p.blocks[i - 1]?.id ?? null });
   if (!opts.silent && removed.type !== 'text') {
-    toast('Block deleted', { action: { label: 'Undo', run: () => mutateBlocks(pageId, (bs) => { const o = bs.slice(); o.splice(i, 0, removed); return o; }) } });
+    toast('Block deleted', { action: { label: 'Undo', run: () => { if (undoLabel() === `Delete ${removed.type}`) undo(); else mutateBlocks(pageId, (bs) => { const o = bs.slice(); o.splice(i, 0, removed); return o; }, { undo: 'Restore block' }); } } });
   }
 }
 
@@ -933,7 +1002,7 @@ export function moveBlock(pageId: ID, blockId: ID, toIndex: number) {
     const [b] = out.splice(i, 1);
     out.splice(Math.max(0, Math.min(out.length, toIndex)), 0, b);
     return out;
-  });
+  }, { undo: 'Move block' });
 }
 
 export function moveBlockBy(pageId: ID, blockId: ID, delta: number) {
@@ -948,7 +1017,7 @@ export function transferBlock(fromPageId: ID, blockId: ID, toPageId: ID, copy = 
   const to = get().pages[toPageId];
   if (to.locked) { lockedNotice(toPageId); return; }
   const nb = copy ? { ...structuredClone(b), id: uid() } : b;
-  mutateBlocks(toPageId, (bs) => [...bs, nb]);
+  mutateBlocks(toPageId, (bs) => [...bs, nb], { undo: copy ? 'Copy to page' : 'Move to page' });
   if (!copy) removeBlock(fromPageId, blockId, { silent: true });
 }
 
@@ -964,7 +1033,8 @@ export function restoreBlocks(pageId: ID, blocks: Block[], title?: string) {
   const p = get().pages[pageId];
   if (p.locked) { lockedNotice(pageId); return; }
   snapshotNow(pageId).then(() => {
-    putPage(pageId, { blocks: structuredClone(blocks), ...(title != null ? { title } : {}) });
+    mutateBlocks(pageId, () => structuredClone(blocks), { undo: 'Restore from history' });
+    if (title != null) putPage(pageId, { title });
     toast('Restored. The previous state is kept in History.');
   });
 }

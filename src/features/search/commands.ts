@@ -2,11 +2,10 @@
 import {
   FilePlus2, FolderPlus, CalendarDays, Zap, Library, ClipboardList, ListTodo, Settings, Palette, Sun, Moon, HardHat,
   PanelLeft, PanelRight, Printer, FileDown, Archive, Keyboard, GitBranch, Lock, Inbox, CalendarRange, Pin, PenTool,
-  Ruler, KeyRound, type LucideIcon
-} from 'lucide-react';
+  Ruler, KeyRound, type LucideIcon, Undo2, Redo2 } from 'lucide-react';
 import {
   useStore, setUI, navigate, openJournal, currentPageId, vaultNotebooks, systemNotebook, createNotebook, settings,
-  updateSettings, startNewRevision, sealPage, putPage, toast, ensureJournal } from '../../store';
+  updateSettings, startNewRevision, sealPage, putPage, toast, ensureJournal, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../../store';
 import { exportPageMarkdown, exportVault, printPage } from '../export';
 import { ask, confirmDialog } from '../../ui/Dialogs';
 import { isoDate } from '../../util/dates';
@@ -56,6 +55,8 @@ export function getCommands(): Command[] {
     { id: 'registers', title: 'Registers', sub: 'Assumptions, questions, decisions, warnings, to verify', icon: ClipboardList, keywords: 'assumption decision question warning verify', run: () => navigate({ name: 'register', notebookId: page && !useStore.getState().notebooks[page.notebookId]?.system ? page.notebookId : undefined }) },
     { id: 'actions', title: 'Actions', sub: 'Checklist items with owner or due date', icon: ListTodo, keywords: 'todo tasks due owner', run: () => navigate({ name: 'actions' }) },
     { id: 'settings', title: 'Settings', icon: Settings, keywords: 'preferences options backup storage', run: () => navigate({ name: 'settings' }) },
+    { id: 'undo', title: canUndo() ? `Undo: ${undoLabel()}` : 'Undo (nothing to undo)', sub: 'Block changes: insert, delete, move, turn into, table edits', icon: Undo2, kbd: 'Ctrl Z', keywords: 'revert back history', run: () => { undo(); } },
+    { id: 'redo', title: canRedo() ? `Redo: ${redoLabel()}` : 'Redo (nothing to redo)', icon: Redo2, kbd: 'Ctrl Shift Z', keywords: 'again forward', run: () => { redo(); } },
     {
       id: 'theme', title: 'Toggle theme', sub: `Now ${THEME_LABEL[st.theme]} → ${THEME_LABEL[THEMES[(THEMES.indexOf(st.theme) + 1) % 3]]}`, icon: Palette, keywords: 'appearance dark light colour',
       run: () => updateSettings({ theme: THEMES[(THEMES.indexOf(st.theme) + 1) % 3] })

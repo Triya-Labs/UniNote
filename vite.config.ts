@@ -31,10 +31,15 @@ export default defineConfig({
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }
         ],
+        // POST so other apps can send files (photos, PDFs, audio, CSV …), handled by public/share-target-sw.js.
         share_target: {
-          action: './?share-target',
-          method: 'GET',
-          params: { title: 'title', text: 'text', url: 'url' }
+          action: './share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            title: 'title', text: 'text', url: 'url',
+            files: [{ name: 'files', accept: ['image/*', 'application/pdf', 'audio/*', 'text/*', '.csv', '.tsv', '.md', '.docx', '.xlsx'] }]
+          }
         }
       },
       workbox: {
@@ -42,7 +47,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,mjs}'],
         globIgnores: ['**/node_modules/**'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
-        navigateFallback: 'index.html'
+        navigateFallback: 'index.html',
+        importScripts: ['share-target-sw.js']
       }
     })
   ],

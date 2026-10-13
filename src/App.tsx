@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useStore, setUI, useSettings, goBack, openJournal, currentPageId, settings, systemNotebook, vaultNotebooks, flush } from './store';
+import { useStore, setUI, useSettings, goBack, openJournal, currentPageId, settings, systemNotebook, vaultNotebooks, flush, undo, redo } from './store';
 import { TopBar } from './layout/TopBar';
 import { Sidebar } from './layout/Sidebar';
 import { ContextPanel } from './layout/ContextPanel';
@@ -77,6 +77,9 @@ export function App() {
       else if (mod && e.key === '\\') { e.preventDefault(); setUI((u) => ({ sidebarOpen: !u.sidebarOpen })); }
       else if (mod && e.key === '.') { e.preventDefault(); setUI((u) => ({ contextOpen: !u.contextOpen })); }
       else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); }
+      // Block-level undo/redo outside text fields (text keeps the browser's own undo while focused).
+      else if (mod && !typing && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+      else if (mod && !typing && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')) { e.preventDefault(); redo(); }
       // Ctrl+/ opens the shortcut sheet anywhere, also while typing (the sheet reads the focused block type as it opens).
       else if (mod && !e.altKey && (e.key === '/' || e.key === '?' || e.code === 'Slash')) { e.preventDefault(); setUI((u) => ({ shortcutsOpen: !u.shortcutsOpen })); }
       else if (mod && e.key.toLowerCase() === 'p') { const pid = currentPageId(); if (pid) { e.preventDefault(); setUI({ printPageId: pid }); } }

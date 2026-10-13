@@ -5,6 +5,7 @@ import {
   Camera, ImagePlus, Mic, Square, Play, PenLine, MapPin, X, Check, Undo2, Trash2, Zap, Loader2, CameraOff, SwitchCamera, GripVertical
 } from 'lucide-react';
 import { useStore, setUI, saveCapture, putFile, toast, navigate } from '../../store';
+import { db } from '../../db';
 import { makeBlock } from '../../blocks/defaults';
 import { confirmDialog } from '../../ui/Dialogs';
 import { hhmm } from '../../util/dates';
@@ -15,26 +16,65 @@ import './capture.css';
 
 // ------------------------------------------------------------------ share target
 
-/** Files a capture from the PWA share target (./?share-target&title=…&text=…&url=…), then cleans the URL. */
+interface SharePayload { title?: string; text?: string; url?: string; files?: { name: string; type: string; blob: Blob }[] }
+
+/** Build capture blocks from shared text/link/files and file them into Scratch. */
+async function fileShare(p: SharePayload) {
+  const title = (p.title ?? '').trim();
+  const text = (p.text ?? '').trim();
+  let url = (p.url ?? '').trim();
+  // Some apps put the link inside the text.
+  if (!url) { const m = /https?:\/\/\S+/.exec(text); if (m) url = m[0]; }
+  const blocks: Block[] = [];
+  if (text) for (const para of text.split(/\n{2,}/)) if (para.trim()) blocks.push(makeBlock('text', { text: para.trim(), variant: 'p' }));
+  if (url && !text.includes(url)) blocks.push(makeBlock('text', { text: url, variant: 'p' }));
+  const imageIds: string[] = [];
+  let n = 0;
+  for (const f of p.files ?? []) {
+    try {
+      const type = f.type || f.blob.type || '';
+      if (type.startsWith('image/')) {
+        const small = await downscaleImage(new File([f.blob], f.name, { type }));
+        imageIds.push(await putFile(small, (small as File).name || f.name));
+      } else if (type.startsWith('audio/')) {
+        const id = await putFile(f.blob, f.name);
+        blocks.push(makeBlock('audio', { fileId: id, caption: f.name, markers: [] }));
+      } else {
+        const id = await putFile(f.blob, f.name);
+        blocks.push(makeBlock('file', { fileId: id, name: f.name, size: f.blob.size, mime: type, addedAt: Date.now() }));
+      }
+      n++;
+    } catch { /* storage error already toasted by putFile */ }
+  }
+  // Photos shared together stay in one card, in order (spec §6.5: bursts).
+  if (imageIds.length) blocks.unshift(makeBlock('image', { fileId: imageIds[0], fileIds: imageIds, caption: '', annotations: [] }));
+  if (!blocks.length && !title) return;
+  if (!blocks.length) blocks.push(makeBlock('text', { text: '', variant: 'p' }));
+  saveCapture(blocks, title);
+  toast(`Shared into Scratch${n ? ` with ${n} file${n === 1 ? '' : 's'}` : ''} — saved on this device, ${hhmm()}`, { action: { label: 'Open Scratch', run: () => navigate({ name: 'scratch' }) } });
+}
+
+/**
+ * Files a capture from the PWA share target, then cleans the URL. Two forms arrive here:
+ * GET ./?share-target&title=…&text=…&url=… (text/links; older manifests), and
+ * ./?share-target=<key> after the service worker parked a POSTed share (text, link and files) in the meta store.
+ */
 export function useShareTarget() {
   useEffect(() => {
     const sp = new URLSearchParams(location.search);
     if (!sp.has('share-target')) return;
-    const title = (sp.get('title') ?? '').trim();
-    const text = (sp.get('text') ?? '').trim();
-    let url = (sp.get('url') ?? '').trim();
-    // Some apps put the link inside the text.
-    if (!url) { const m = /https?:\/\/\S+/.exec(text); if (m) url = m[0]; }
-    const blocks: Block[] = [];
-    const body = text;
-    if (body) for (const para of body.split(/\n{2,}/)) if (para.trim()) blocks.push(makeBlock('text', { text: para.trim(), variant: 'p' }));
-    if (url && !body.includes(url)) blocks.push(makeBlock('text', { text: url, variant: 'p' }));
+    const key = sp.get('share-target') ?? '';
     const clean = location.pathname + location.hash;
     history.replaceState(history.state, '', clean);
-    if (!blocks.length && !title) return;
-    if (!blocks.length) blocks.push(makeBlock('text', { text: '', variant: 'p' }));
-    saveCapture(blocks, title);
-    toast(`Shared into Scratch — saved on this device, ${hhmm()}`, { action: { label: 'Open Scratch', run: () => navigate({ name: 'scratch' }) } });
+    if (key.startsWith('share:')) {
+      db.meta.get(key).then(async (rec) => {
+        if (!rec) return;
+        await fileShare(rec.value as SharePayload);
+        await db.meta.delete(key).catch(() => {});
+      }).catch(() => {});
+      return;
+    }
+    void fileShare({ title: sp.get('title') ?? '', text: sp.get('text') ?? '', url: sp.get('url') ?? '' });
   }, []);
 }
 

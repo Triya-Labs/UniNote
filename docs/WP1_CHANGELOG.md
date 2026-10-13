@@ -86,3 +86,12 @@ WP2 is complete. Verified: typecheck, 30 unit tests, production build, the headl
 | D-6 | Archive size guards | Vault export warns above 400 MB of attachments and reports a failed zip assembly with advice; restore warns on large archives and explains an out-of-memory open. | `src/features/export/archive.ts` |
 
 WP3 is complete. Verified: typecheck, 43 unit tests (Word build and import, Excel round trip and reader fixtures, LaTeX structure), production build (Word libraries are lazy chunks), the headless walk of every page and route at desktop and phone sizes, and runtime scenarios: Word export of all seeded pages plus a Word round trip, Excel export → read → import of the heat-exchanger data log, workbook import as a page, LaTeX export of the beam sheet with equation, align*, tabular and figure assets, and editable table mirrors.
+
+---
+
+# WP4 — Pen and field
+
+| # | Item | What the app does now | Where |
+|---|---|---|---|
+| C-6 | Share-sheet files | The share target is a POST form (`./share-target`, multipart) that accepts title, text, a link and files (images, PDFs, audio, text/CSV, Word, Excel). A small script imported into the service worker parks the shared payload in the app's own IndexedDB and redirects to `./?share-target=<key>`; the capture card then files it into Scratch: photos as one burst image block (downscaled), audio as a memo, everything else as file blocks, plus the text and link. Nothing leaves the device. iOS still has no share target (platform limit). | `public/share-target-sw.js`, `vite.config.ts` (manifest `share_target`, workbox `importScripts`), `src/features/capture/CaptureCard.tsx` (`fileShare`, `useShareTarget`) |
+| C-14 | Undo manager | Every block operation (insert, delete, move, duplicate, turn into, move to page, restore from history, table/sketch/data edits, sources, margin ink) is recorded on a store-level stack (100 entries; rapid edits to one block merge into one entry). `Ctrl+Z` outside a text field undoes the last one with a toast and a Redo action; `Ctrl+Shift+Z` / `Ctrl+Y` redo; the command palette lists "Undo: …" and "Redo: …". Text inside a focused block keeps the browser's own undo. Locked pages and read-only tabs refuse. | `src/store.ts` (`mutateBlocks`, `undo`, `redo`), `App.tsx`, `features/search/commands.ts`, `layout/Chrome.tsx` |
