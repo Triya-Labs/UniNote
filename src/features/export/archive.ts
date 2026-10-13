@@ -16,6 +16,7 @@ import { attachmentPath, safeName, dateStamp, fileExt } from './files';
 import { pageMarkdownWithAssets, parseMarkdown, type ParsedMd } from './markdown';
 import { sourcesToBibtex } from './bibtex';
 import { KINDS } from '../../kinds';
+import { makeBlock } from '../../blocks/defaults';
 
 export const VAULT_FORMAT = 'uninote-vault';
 
@@ -152,7 +153,8 @@ export async function importAny(file: File, notebookId?: ID) {
     }
     if (/\.(md|markdown|txt|text)$/.test(name)) return await importMarkdown(file, notebookId);
     if (name.endsWith('.docx')) { const m = await import('./docx'); return await m.importDocxFile(file, notebookId); }
-    toast('Unsupported file. Use a UniNote archive (.zip), Markdown, plain text, Word (.docx) or a review file.', { tone: 'warn' });
+    if (name.endsWith('.xlsx')) return await importWorkbook(file, notebookId);
+    toast('Unsupported file. Use a UniNote archive (.zip), Markdown, plain text, Word (.docx), Excel (.xlsx) or a review file.', { tone: 'warn' });
   } catch (e: any) {
     console.error(e);
     toast('Import failed: ' + (e?.message ?? e), { tone: 'err' });
@@ -188,6 +190,26 @@ export async function importArchive(file: File) {
   const mds = zip.file(/\.(md|markdown|txt)$/i).filter((f) => !/(^|\/)(readme|license)\.(md|txt)$/i.test(f.name) && !f.name.startsWith('__MACOSX'));
   if (mds.length) return importMarkdownZip(zip, mds, file.name.replace(/\.zip$/i, ''));
   toast('This archive has no vault.json and no Markdown files.', { tone: 'warn' });
+}
+
+/** Excel workbook → one page with a table block per non-empty sheet (per-table import lives in the table's own tools). */
+async function importWorkbook(file: File, notebookId?: ID): Promise<ID | null> {
+  const { readXlsx, sheetToTableData } = await import('./xlsx');
+  const sheets = (await readXlsx(file)).filter((s) => s.rows.some((r) => r.some((c) => c != null && c !== '')));
+  if (!sheets.length) { toast('That workbook has no data', { tone: 'warn' }); return null; }
+  const decimal = useStore.getState().vaults.find((v) => v.id === useStore.getState().vaultId)?.settings.decimal ?? '.';
+  const blocks: Block[] = [];
+  for (const sh of sheets) {
+    const td = sheetToTableData(sh, decimal);
+    const b = makeBlock('table', { title: sh.name, columns: td.columns ?? [], rows: td.rows ?? [] });
+    blocks.push(b);
+  }
+  const cur = currentPageId();
+  const nbId = notebookId ?? (cur ? useStore.getState().pages[cur]?.notebookId : undefined) ?? vaultNotebooks().find((n) => !n.system)?.id;
+  if (!nbId) return null;
+  const id = createPage({ notebookId: nbId, title: file.name.replace(/\.xlsx$/i, ''), blocks, open: true });
+  toast(`Imported ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} from ${file.name}`);
+  return id;
 }
 
 // ------------------------------------------------------------------ restore

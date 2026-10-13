@@ -15,6 +15,9 @@ export { parseMarkdown } from './markdown';
 export { sourcesToBibtex } from './bibtex';
 export { pickFile } from './files';
 
+export { exportPageLatex } from './latex';
+export { writeXlsx, readXlsx, tableToSheet, sheetToTableData, XLSX_MIME } from './xlsx';
+
 /** Page → Word (.docx). The docx library loads on first use. */
 export async function exportPageDocx(page: Page) {
   await flush();

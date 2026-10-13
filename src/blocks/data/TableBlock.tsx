@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Table, Sigma, Upload, Download, ClipboardCopy } from 'lucide-react';
+import { Table, Sigma, Upload, Download, ClipboardCopy, FileSpreadsheet, FileUp } from 'lucide-react';
 import type { BlockProps } from '../../editor/types';
 import type { TableData, TableColumn, ID } from '../../types';
 import { settings, toast } from '../../store';
-import { confirmDialog } from '../../ui/Dialogs';
+import { ask, confirmDialog } from '../../ui/Dialogs';
 import { download, slug } from '../../util/misc';
 import { uid } from '../../util/id';
 import { Grid, type GridHandle } from './Grid';
@@ -78,8 +78,15 @@ export function TableHead({ data, update, editable, kind, icon, children, tools 
 export function importCSV(text: string, prev: TableData): Partial<TableData> | null {
   const decimal = settings().decimal ?? '.';
   const delim = detectDelimiter(text, decimal);
-  const dec = decimalFor(delim, decimal);
   const grid = parseDelimited(text, delim);
+  return importGrid(grid, prev, decimalFor(delim, decimal));
+}
+
+/**
+ * Import a grid of cell text (CSV, TSV or a spreadsheet) into a table. `dec` is the decimal mark the numbers are
+ * written with. Formula columns of `prev` are kept (their values are derived), choice columns stay choices.
+ */
+export function importGrid(grid: string[][], prev: TableData, dec: '.' | ','): Partial<TableData> | null {
   if (!grid.length) return null;
   const width = Math.max(...grid.map((r) => r.length));
   const first = grid[0];
@@ -109,10 +116,21 @@ export function importCSV(text: string, prev: TableData): Partial<TableData> | n
   return { columns, rows };
 }
 
-/** CSV / TSV tool buttons for Table and Data log. */
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** CSV / TSV / Excel tool buttons for Table and Data log. */
 export function DataTools({ data, update, editable, totals = true }: { data: TableData; update: BlockProps<TableData>['update']; editable: boolean; totals?: boolean }) {
   const file = useRef<HTMLInputElement>(null);
+  const xlsxFile = useRef<HTMLInputElement>(null);
   const name = slug(data.title || data.name || 'table');
+  /** Confirm when there is something to lose, then replace the contents. */
+  const apply = async (next: Partial<TableData> | null, fileName: string) => {
+    if (!next || !next.rows?.length) { toast('That file has no rows', { tone: 'warn' }); return; }
+    const hasData = data.rows.some((r) => Object.values(r.cells).some((v) => v));
+    if (hasData && !(await confirmDialog({ title: 'Replace table contents?', message: `“${fileName}” has ${next.rows.length} rows and ${next.columns!.length} columns. The current rows will be replaced (history keeps the old version).`, confirm: 'Replace' }))) return;
+    update(next);
+    toast(`Imported ${next.rows.length} rows from ${fileName}`);
+  };
   return (
     <>
       {totals && (
@@ -132,21 +150,51 @@ export function DataTools({ data, update, editable, totals = true }: { data: Tab
               const f = e.target.files?.[0];
               e.target.value = '';
               if (!f) return;
-              const text = await f.text();
-              const next = importCSV(text, data);
-              if (!next) { toast('That file has no rows', { tone: 'warn' }); return; }
-              const hasData = data.rows.some((r) => Object.values(r.cells).some((v) => v));
-              if (hasData && !(await confirmDialog({ title: 'Replace table contents?', message: `“${f.name}” has ${next.rows!.length} rows and ${next.columns!.length} columns. The current rows will be replaced (history keeps the old version).`, confirm: 'Replace' }))) return;
-              update(next);
-              toast(`Imported ${next.rows!.length} rows from ${f.name}`);
+              await apply(importCSV(await f.text(), data), f.name);
+            }}
+          />
+          <button className="btn icon sm" onClick={() => xlsxFile.current?.click()} title="Import Excel (.xlsx)" aria-label="Import Excel"><FileUp size={14} /></button>
+          <input
+            ref={xlsxFile}
+            type="file"
+            accept={'.xlsx,' + XLSX_MIME}
+            hidden
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (!f) return;
+              try {
+                const { readXlsx, sheetToTableData } = await import('../../features/export/xlsx');
+                const sheets = (await readXlsx(f)).filter((s) => s.rows.some((r) => r.some((v) => v != null && v !== '')));
+                if (!sheets.length) { toast('That workbook has no rows', { tone: 'warn' }); return; }
+                let sheet = sheets[0];
+                if (sheets.length > 1) {
+                  const pick = await ask({ title: 'Which sheet?', label: 'Sheet', confirm: 'Import', options: sheets.map((s, i) => ({ value: String(i), label: `${s.name} (${s.rows.length} rows)` })) });
+                  if (pick == null) return;
+                  sheet = sheets[Number(pick)] ?? sheets[0];
+                }
+                await apply(sheetToTableData(sheet, settings().decimal ?? '.', data), `${f.name} › ${sheet.name}`);
+              } catch (err) {
+                console.warn(err);
+                toast('Could not read that workbook', { tone: 'err' });
+              }
             }}
           />
         </>
       )}
       <button className="btn icon sm" onClick={() => {
         const dec = settings().decimal ?? '.';
-        download(name + '.csv', '﻿' + tableToCSV(data, dec), 'text/csv;charset=utf-8');
+        download(name + '.csv', '\ufeff' + tableToCSV(data, dec), 'text/csv;charset=utf-8');
       }} title={`Export CSV${(settings().decimal ?? '.') === ',' ? ' (semicolon separated, decimal comma)' : ''}`} aria-label="Export CSV"><Download size={14} /></button>
+      <button className="btn icon sm" onClick={async () => {
+        try {
+          const { writeXlsx, tableToSheet } = await import('../../features/export/xlsx');
+          download(name + '.xlsx', await writeXlsx([tableToSheet(data, settings().decimal ?? '.', 6)]), XLSX_MIME);
+        } catch (err) {
+          console.warn(err);
+          toast('Could not build the workbook', { tone: 'err' });
+        }
+      }} title="Export Excel (.xlsx)" aria-label="Export Excel"><FileSpreadsheet size={14} /></button>
       <button className="btn icon sm" onClick={async () => {
         try {
           await navigator.clipboard.writeText(tableToTSV(data, settings().decimal ?? '.'));

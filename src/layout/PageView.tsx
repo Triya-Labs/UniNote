@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MoreHorizontal, Lock, Stamp as StampIcon, FileDown, Printer, Copy, Trash2, Pin, PinOff, Layers, Grid3x3, GitCompare,
   BookmarkPlus, ShieldCheck, Send, Inbox, FolderInput, Ruler, Eye, EyeOff, AlertCircle, Tag, X, FilePlus2, Columns2, Hash, FileCode2,
-  Users, ListPlus, FileType2
+  Users, ListPlus, FileType2, Sigma
 } from 'lucide-react';
 import type { Page, PaperStyle, StatusState, PropertyDef } from '../types';
 import {
@@ -16,7 +16,7 @@ import { BlockList } from '../editor/BlockList';
 import { Menu, type MenuEntry } from '../ui/Popover';
 import { ask, confirmDialog } from '../ui/Dialogs';
 import { countUnsourced } from '../calc/api';
-import { exportPageMarkdown, exportPageHtml, exportPageDocx, printPage, exportReviewFile, pickAndImportReview } from '../features/export';
+import { exportPageMarkdown, exportPageHtml, exportPageDocx, exportPageLatex, printPage, exportReviewFile, pickAndImportReview } from '../features/export';
 import { focusBlock } from '../editor/focus';
 import { isoDateTime, relTime, longDate, isoDate, hhmm } from '../util/dates';
 
@@ -145,6 +145,7 @@ function PageHead({ page, embedded }: { page: Page; embedded: boolean }) {
     { label: 'Export Markdown', icon: FileDown, onSelect: () => exportPageMarkdown(page) },
     { label: 'Export single HTML file', icon: FileCode2, onSelect: () => exportPageHtml(page) },
     { label: 'Export Word (.docx)', icon: FileType2, sub: 'Headings, calcs, tables and figures', onSelect: () => exportPageDocx(page) },
+    { label: 'Export LaTeX (.tex)', icon: Sigma, sub: 'Equations, align* calcs, booktabs tables, figures', onSelect: () => exportPageLatex(page) },
     { label: 'Send for review', icon: Send, sub: 'A file a checker opens in their UniNote', onSelect: () => exportReviewFile(page) },
     { label: 'Import review…', icon: Inbox, sub: 'Merge a checker’s comments and stamp', onSelect: () => pickAndImportReview() },
     '-',
