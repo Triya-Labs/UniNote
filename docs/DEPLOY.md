@@ -74,6 +74,13 @@ location /uninote/ {
   Permissions-Policy: camera=(self), microphone=(self), geolocation=(self), screen-wake-lock=(self)
 ```
 
+### Cloudflare Workers (static assets)
+
+`wrangler.jsonc` at the repository root deploys `dist/` as Worker static assets with SPA fallback. In the Cloudflare
+dashboard the Workers Builds settings for the project should be: build command `npm run build`, deploy command
+`npx wrangler deploy`, root directory `/`. Leave `BASE` unset (the Worker serves from `/`). Cloudflare adds its own
+caching; the headers in §2 can be set with a `public/_headers` file (Workers static assets honour it).
+
 ## 3. Updates
 
 The service worker is registered in **prompt** mode: after a deploy, open tabs show "A new version of UniNote is ready"
