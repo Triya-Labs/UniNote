@@ -27,7 +27,8 @@ jobs:
           retention-days: 14
 
   smoke:
-    runs-on: ubuntu-latest
+    # Playwright 1.56 has no Chromium for Ubuntu 26.04, which ubuntu-latest now points at.
+    runs-on: ubuntu-24.04
     needs: check
     steps:
       - uses: actions/checkout@v4
