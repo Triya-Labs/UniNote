@@ -2,6 +2,7 @@ import { PanelLeft, PanelRight, Search, Zap, ArrowLeft, ChevronRight, PenTool, C
 import { useStore, setUI, goBack, navigate, currentPageId } from '../store';
 import { longDate } from '../util/dates';
 import { PhoneStatusButton } from './Chrome';
+import { RecordingPill } from '../blocks/media/RecordingPill';
 
 export function TopBar() {
   // Narrow selectors: a keystroke in a block changes the page object and the focus/flash UI fields; the bar only
@@ -31,6 +32,8 @@ export function TopBar() {
       case 'day': return longDate(route.date);
       case 'notebook': return nbTitle ?? 'Notebook';
       case 'trash': return 'Trash';
+      case 'study': return 'Review';
+      case 'templates': return 'Templates';
       case 'settings': return 'Settings';
     }
   })();
@@ -61,6 +64,7 @@ export function TopBar() {
         <span className="crumb current ellipsis">{title}</span>
       </div>
       <span className="spacer" />
+      <RecordingPill />
       <button className="search-field hide-phone" onClick={() => setUI({ searchOpen: true })}>
         <Search size={15} />
         <span className="grow">Search or run a command…</span>

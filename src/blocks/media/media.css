@@ -467,3 +467,39 @@
   margin: 4px 0 0;
   padding-left: 20px;
 }
+
+/* ------------------------------------------------------------------ recording in the top bar; a block's moment */
+
+.rec-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 10px;
+  border-radius: 999px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: var(--fs-sm);
+  flex-shrink: 0;
+}
+.rec-pill .btn {
+  color: var(--red);
+}
+.rec-pill-t {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bm-audio {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.bm-audio:hover,
+.bm-audio:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+}

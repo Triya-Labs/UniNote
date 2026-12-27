@@ -1,10 +1,10 @@
 // Whole-vault archive (backup / leaving) and notebook folders of Markdown.
 import JSZip from 'jszip';
 import { db } from '../../db';
-import type { Block, CustomKind, FileRec, ID, Notebook, Page, Revision, SavedView, Snapshot, Source, Vault } from '../../types';
+import type { Block, CustomKind, FileRec, ID, Notebook, Page, Revision, SavedView, Snapshot, Source, StudyCard, Vault } from '../../types';
 import {
   useStore, flush, vault, updateSettings, toast, vaultNotebooks, vaultPages, createNotebook, createPage, putPage, putFile,
-  currentPageId, navigate
+  currentPageId, navigate, type NewPageOpts
 } from '../../store';
 import { ask, confirmDialog } from '../../ui/Dialogs';
 import { download, slug, fmtBytes } from '../../util/misc';
@@ -15,6 +15,7 @@ import { uid } from '../../util/id';
 import { attachmentPath, safeName, dateStamp, fileExt } from './files';
 import { pageMarkdownWithAssets, parseMarkdown, type ParsedMd } from './markdown';
 import { sourcesToBibtex } from './bibtex';
+import { decryptBackup, encryptBackup, isEncryptedBackup, makeBackupKey, WrongPassword, type BackupKey } from './crypt';
 import { KINDS } from '../../kinds';
 import { makeBlock } from '../../blocks/defaults';
 
@@ -33,6 +34,7 @@ export interface VaultArchive {
   revisions: Revision[];
   views: SavedView[];
   kinds: CustomKind[];
+  cards?: StudyCard[]; // since schema 3
   files: (Omit<FileRec, 'blob'> & { path: string })[];
   meta: { recents?: ID[]; lastPage?: ID };
 }
@@ -46,7 +48,7 @@ Exported:  ${new Date(at).toString()}
 This archive is a complete, readable copy of the vault. You do not need UniNote to read it.
 
   vault.json        Everything, as JSON: vaults, notebooks, pages (with every block), sources,
-                    history snapshots, issued revisions, saved views and custom page kinds.
+                    history snapshots, issued revisions, saved views, custom page kinds and study cards.
                     UniNote restores from this file (Settings → Backup → Restore from archive).
   notebooks/        One folder per notebook, one Markdown file per page (YAML front matter
                     holds kind, status, revision and header fields). Links to attachments are relative.
@@ -58,18 +60,48 @@ Restoring: open UniNote → Settings → Backup → "Restore from archive", choo
 "Add as a new vault" or "Replace the current vault". Revisions, history and sources come back too.
 `;
 
-/** Export the current vault as one .zip archive. */
+// ------------------------------------------------------------------ backup password
+
+const keyName = (vaultId: ID) => 'backupKey:' + vaultId;
+const backupKey = async (vaultId: ID) => (await db.meta.get(keyName(vaultId)))?.value as BackupKey | undefined;
+
+export const hasBackupPassword = async () => !!(await backupKey(vault().id));
+
+/** From now on backups of this vault are encrypted with this password (null: no longer). The password is not stored. */
+export async function setBackupPassword(password: string | null) {
+  const id = vault().id;
+  if (password === null) await db.meta.delete(keyName(id));
+  else await db.meta.put({ key: keyName(id), value: await makeBackupKey(password) });
+}
+
+/** Note that a backup was made, which quietens the reminder. */
+export const markBackedUp = (at: number) => updateSettings({ lastBackupAt: at });
+
+export interface BuiltArchive { blob: Blob; ext: 'zip' | 'uninote'; at: number; pages: number; revisions: number; files: number }
+
+/** Back the current vault up as one downloaded file. */
 export async function exportVault(opts: { silent?: boolean } = {}): Promise<Blob | null> {
+  const a = await buildVaultArchive(opts);
+  if (!a) return null;
+  download(`UniNote-${slug(vault().name)}-${dateStamp(a.at)}.${a.ext}`, a.blob);
+  markBackedUp(a.at);
+  if (!opts.silent) toast(`Vault backed up${a.ext === 'uninote' ? ' with your password' : ''}: ${a.pages} pages, ${a.revisions} revisions, ${a.files} files`, { tone: 'ok' });
+  return a.blob;
+}
+
+/** The current vault as one .zip, encrypted when a backup password is set. */
+export async function buildVaultArchive(opts: { silent?: boolean } = {}): Promise<BuiltArchive | null> {
   await flush();
   const v = vault();
   const vaultId = v.id;
-  const [notebooks, pages, sources, files, views, kinds, recents, lastPage] = await Promise.all([
+  const [notebooks, pages, sources, files, views, kinds, cards, recents, lastPage] = await Promise.all([
     db.notebooks.where('vaultId').equals(vaultId).toArray(),
     db.pages.where('vaultId').equals(vaultId).toArray(),
     db.sources.where('vaultId').equals(vaultId).toArray(),
     db.files.where('vaultId').equals(vaultId).toArray(),
     db.views.where('vaultId').equals(vaultId).toArray(),
     db.kinds.where('vaultId').equals(vaultId).toArray(),
+    db.cards.where('vaultId').equals(vaultId).toArray(),
     db.meta.get('recents:' + vaultId),
     db.meta.get('lastPage:' + vaultId)
   ]);
@@ -94,7 +126,7 @@ export async function exportVault(opts: { silent?: boolean } = {}): Promise<Blob
     format: VAULT_FORMAT, version: 1, app: 'UniNote', exportedAt: now,
     // The app-lock PIN never leaves the device (it is a per-device convenience, and a hash is still a secret).
     vault: { ...v, settings: { ...v.settings, lastBackupAt: now, lockPin: undefined } },
-    notebooks, pages, sources, snapshots, revisions, views, kinds,
+    notebooks, pages, sources, snapshots, revisions, views, kinds, cards,
     files: files.map(({ blob: _b, ...rest }) => ({ ...rest, path: attachmentPath(rest) })),
     meta: { recents: recents?.value, lastPage: lastPage?.value }
   };
@@ -122,17 +154,16 @@ export async function exportVault(opts: { silent?: boolean } = {}): Promise<Blob
   zip.file('library.bib', sourcesToBibtex(sources));
   zip.file('README.txt', README(v, now));
   let blob: Blob;
+  const key = await backupKey(vaultId);
   try {
-    blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/zip' });
+    const how = { compression: 'DEFLATE', compressionOptions: { level: 6 } } as const;
+    blob = key ? await encryptBackup(await zip.generateAsync({ type: 'arraybuffer', ...how }), key) : await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', ...how });
   } catch (e) {
     console.error('[UniNote] backup failed', e);
     toast('The backup could not be assembled (out of memory?). Try exporting notebooks one at a time.', { tone: 'err', sticky: true, action: { label: 'OK', run: () => {} } });
     return null;
   }
-  download(`UniNote-${slug(v.name)}-${dateStamp(now)}.zip`, blob, 'application/zip');
-  updateSettings({ lastBackupAt: now });
-  if (!opts.silent) toast(`Vault backed up: ${pages.length} pages, ${revisions.length} revisions, ${files.length} files`, { tone: 'ok' });
-  return blob;
+  return { blob, ext: key ? 'uninote' : 'zip', at: now, pages: pages.length, revisions: revisions.length, files: files.length };
 }
 
 // ------------------------------------------------------------------ import dispatch
@@ -141,7 +172,8 @@ export async function exportVault(opts: { silent?: boolean } = {}): Promise<Blob
 export async function importAny(file: File, notebookId?: ID) {
   const name = file.name.toLowerCase();
   try {
-    if (name.endsWith('.zip')) return await importArchive(file);
+    if (name.endsWith('.zip') || name.endsWith('.uninote')) return await importArchive(file);
+    if (/\.(enex|mht|mhtml)$/.test(name)) return await (await import('../import')).importForeign(file);
     if (name.endsWith('.json')) {
       const data = JSON.parse(await file.text());
       if (data?.format === VAULT_FORMAT) return await restoreVault(data, null);
@@ -149,12 +181,13 @@ export async function importAny(file: File, notebookId?: ID) {
         const m = await import('./review');
         return await m.importReviewData(data);
       }
+      if (data?.format === 'uninote-template') return (await import('../templates/share')).importTemplate(data);
       throw new Error('Not a UniNote file');
     }
     if (/\.(md|markdown|txt|text)$/.test(name)) return await importMarkdown(file, notebookId);
     if (name.endsWith('.docx')) { const m = await import('./docx'); return await m.importDocxFile(file, notebookId); }
     if (name.endsWith('.xlsx')) return await importWorkbook(file, notebookId);
-    toast('Unsupported file. Use a UniNote archive (.zip), Markdown, plain text, Word (.docx), Excel (.xlsx) or a review file.', { tone: 'warn' });
+    toast('Unsupported file. Use a UniNote archive (.zip or .uninote), Notion (.zip), Evernote (.enex), OneNote (.mht), Markdown, plain text, Word (.docx), Excel (.xlsx) or a review file.', { tone: 'warn' });
   } catch (e: any) {
     console.error(e);
     toast('Import failed: ' + (e?.message ?? e), { tone: 'err' });
@@ -172,8 +205,10 @@ export async function importArchive(file: File) {
     if (!ok) return;
   }
   let zip: JSZip;
+  const bytes = isEncryptedBackup(new Uint8Array(await file.slice(0, 8).arrayBuffer())) ? await unlock(file) : file;
+  if (!bytes) return;
   try {
-    zip = await JSZip.loadAsync(file);
+    zip = await JSZip.loadAsync(bytes);
   } catch (e) {
     console.error('[UniNote] archive open failed', e);
     toast(/memory|allocation|array buffer/i.test(String((e as any)?.message ?? e)) ? 'The archive is too large to open in this browser.' : 'That file is not a readable .zip archive.', { tone: 'err' });
@@ -187,9 +222,25 @@ export async function importArchive(file: File) {
     const base = vj.name.slice(0, vj.name.length - 'vault.json'.length);
     return restoreVault(data, zip, base);
   }
+  const { looksLikeNotion, importNotion } = await import('../import/notion');
+  if (looksLikeNotion(Object.keys(zip.files))) return importNotion(file, zip);
   const mds = zip.file(/\.(md|markdown|txt)$/i).filter((f) => !/(^|\/)(readme|license)\.(md|txt)$/i.test(f.name) && !f.name.startsWith('__MACOSX'));
   if (mds.length) return importMarkdownZip(zip, mds, file.name.replace(/\.zip$/i, ''));
   toast('This archive has no vault.json and no Markdown files.', { tone: 'warn' });
+}
+
+/** Ask for the password of a protected backup until it opens or the person gives up. */
+async function unlock(file: File): Promise<ArrayBuffer | null> {
+  const data = await file.arrayBuffer();
+  let message = `“${file.name}” is protected with a password.`;
+  for (;;) {
+    const password = await ask({ title: 'Backup password', message, label: 'Password', password: true, confirm: 'Open' });
+    if (password == null) return null;
+    try { return await decryptBackup(data, password); } catch (e) {
+      if (!(e instanceof WrongPassword)) { toast(e instanceof Error ? e.message : String(e), { tone: 'err' }); return null; }
+      message = 'That password does not open this backup. Check capital letters and try again.';
+    }
+  }
 }
 
 /** Excel workbook → one page with a table block per non-empty sheet (per-table import lives in the table's own tools). */
@@ -216,6 +267,7 @@ async function importWorkbook(file: File, notebookId?: ID): Promise<ID | null> {
 
 async function restoreVault(data: VaultArchive, zip: JSZip | null, base = '') {
   const cur = vault();
+  data.cards ??= []; // archives from before study cards
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
   const counts = [n(data.notebooks.length, 'notebook'), n(data.pages.length, 'page'), n(data.sources.length, 'source'), n(data.revisions.length, 'revision'), n(data.snapshots.length, 'history snapshot'), n(data.files.length, 'file')].join(', ');
   const mode = await ask({
@@ -268,6 +320,7 @@ async function restoreVault(data: VaultArchive, zip: JSZip | null, base = '') {
   await check(db.files, data.files.map((x) => x.id));
   await check(db.views, data.views.map((x) => x.id));
   await check(db.kinds, data.kinds.map((x) => x.id));
+  await check(db.cards, data.cards.map((x) => x.id));
   const { files: fileMetas, ...rest } = data;
   const remapped: Omit<VaultArchive, 'files'> = map.size ? remapIds(rest, map) : rest;
   const fileIdMap = (id: ID) => map.get(id) ?? id;
@@ -282,7 +335,7 @@ async function restoreVault(data: VaultArchive, zip: JSZip | null, base = '') {
   const fileRecs: FileRec[] = fileMetas.filter((f) => blobs.has(f.id)).map(({ path: _p, ...f }) => ({ ...f, id: fileIdMap(f.id), vaultId: v.id, blob: blobs.get(f.id)! }));
   const withVault = <T extends { vaultId: ID }>(xs: T[]) => xs.map((x) => ({ ...x, vaultId: v.id }));
 
-  await db.transaction('rw', [db.vaults, db.notebooks, db.pages, db.sources, db.snapshots, db.revisions, db.files, db.views, db.kinds, db.meta], async () => {
+  await db.transaction('rw', [db.vaults, db.notebooks, db.pages, db.sources, db.snapshots, db.revisions, db.files, db.views, db.kinds, db.cards, db.meta], async () => {
     if (mode === 'replace') await deleteVaultRecords(cur.id, false);
     await db.vaults.put(v);
     await db.notebooks.bulkPut(withVault(remapped.notebooks));
@@ -292,6 +345,7 @@ async function restoreVault(data: VaultArchive, zip: JSZip | null, base = '') {
     await db.revisions.bulkPut(remapped.revisions);
     await db.views.bulkPut(withVault(remapped.views));
     await db.kinds.bulkPut(withVault(remapped.kinds));
+    await db.cards.bulkPut(withVault(remapped.cards ?? []));
     await db.files.bulkPut(fileRecs);
     if (remapped.meta?.recents) await db.meta.put({ key: 'recents:' + v.id, value: remapped.meta.recents });
     if (remapped.meta?.lastPage) await db.meta.put({ key: 'lastPage:' + v.id, value: remapped.meta.lastPage });
@@ -305,7 +359,7 @@ async function vaultRecordIds(vaultId: ID): Promise<Set<ID>> {
   const ids = new Set<ID>([vaultId]);
   const pages = await db.pages.where('vaultId').equals(vaultId).primaryKeys();
   pages.forEach((x) => ids.add(x));
-  for (const t of [db.notebooks, db.sources, db.files, db.views, db.kinds] as any[]) (await t.where('vaultId').equals(vaultId).primaryKeys()).forEach((x: ID) => ids.add(x));
+  for (const t of [db.notebooks, db.sources, db.files, db.views, db.kinds, db.cards] as any[]) (await t.where('vaultId').equals(vaultId).primaryKeys()).forEach((x: ID) => ids.add(x));
   if (pages.length) {
     (await db.snapshots.where('pageId').anyOf(pages).primaryKeys()).forEach((x) => ids.add(x));
     (await db.revisions.where('pageId').anyOf(pages).primaryKeys()).forEach((x) => ids.add(x));
@@ -319,7 +373,7 @@ async function deleteVaultRecords(vaultId: ID, includeVault: boolean) {
     await db.snapshots.where('pageId').anyOf(pages).delete();
     await db.revisions.where('pageId').anyOf(pages).delete();
   }
-  for (const t of [db.notebooks, db.pages, db.sources, db.files, db.views, db.kinds] as any[]) await t.where('vaultId').equals(vaultId).delete();
+  for (const t of [db.notebooks, db.pages, db.sources, db.files, db.views, db.kinds, db.cards] as any[]) await t.where('vaultId').equals(vaultId).delete();
   await db.meta.bulkDelete(['recents:' + vaultId, 'lastPage:' + vaultId]);
   if (includeVault) await db.vaults.delete(vaultId);
 }
@@ -365,20 +419,20 @@ export async function exportNotebook(notebookId: ID) {
 
 // ------------------------------------------------------------------ Markdown in
 
-async function chooseNotebook(title: string, suggestNew?: string): Promise<ID | null> {
+export async function chooseNotebook(title: string, suggestNew?: string, confirm = 'Import'): Promise<ID | null> {
   const nbs = vaultNotebooks().filter((n) => n.system !== 'journal');
   const cur = currentPageId();
   const curNb = cur ? useStore.getState().pages[cur]?.notebookId : undefined;
   const opts = [
-    ...(suggestNew ? [{ value: '__new__', label: `New notebook “${suggestNew}”` }] : []),
+    ...(suggestNew && !nbs.some((n) => n.title === suggestNew) ? [{ value: '__new__', label: `New notebook “${suggestNew}”` }] : []),
     ...nbs.sort((a, b) => (a.id === curNb ? -1 : b.id === curNb ? 1 : a.order - b.order)).map((n) => ({ value: n.id, label: `${n.icon} ${n.title}` }))
   ];
-  const id = await ask({ title, label: 'Into notebook', options: opts, confirm: 'Import' });
+  const id = await ask({ title, label: 'Into notebook', options: opts, confirm });
   if (!id) return null;
   return id === '__new__' ? createNotebook(suggestNew!, '📥', 'teal') : id;
 }
 
-async function pageFromParsed(parsed: ParsedMd, notebookId: ID, fallbackTitle: string, resolve?: (path: string) => Promise<Blob | null>): Promise<ID> {
+export async function pageFromParsed(parsed: ParsedMd, notebookId: ID, fallbackTitle: string, resolve?: (path: string) => Promise<Blob | null>, extra: Partial<NewPageOpts> = {}): Promise<ID> {
   const blocks: Block[] = [];
   for (const b of parsed.blocks) {
     const asset = parsed.assets.find((a) => a.blockId === b.id);
@@ -394,7 +448,7 @@ async function pageFromParsed(parsed: ParsedMd, notebookId: ID, fallbackTitle: s
     }
   }
   const kind = KINDS.find((k) => k.name === parsed.kind || k.id === parsed.kind)?.id;
-  const id = createPage({ notebookId, title: parsed.title ?? fallbackTitle, blocks, header: parsed.header, props: parsed.props, ...(kind ? { kind } : {}) });
+  const id = createPage({ notebookId, title: parsed.title ?? fallbackTitle, blocks, header: parsed.header, props: parsed.props, ...(kind ? { kind } : {}), ...extra });
   if (parsed.tags.length) putPage(id, { tags: parsed.tags.map((t) => t.toLowerCase()) }, { touch: false });
   return id;
 }
@@ -450,7 +504,7 @@ async function importMarkdownZip(zip: JSZip, mds: JSZip.JSZipObject[], zipName: 
   toast(`Imported ${n} page${n === 1 ? '' : 's'}`);
 }
 
-function mimeFor(p: string): string {
+export function mimeFor(p: string): string {
   const ext = p.split('.').pop()?.toLowerCase() ?? '';
   return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', pdf: 'application/pdf', mp3: 'audio/mpeg', webm: 'audio/webm', ogg: 'audio/ogg', m4a: 'audio/mp4', wav: 'audio/wav', csv: 'text/csv', txt: 'text/plain' } as Record<string, string>)[ext] ?? 'application/octet-stream';
 }

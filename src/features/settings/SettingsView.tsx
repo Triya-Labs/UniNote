@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Settings, SlidersHorizontal, Palette, PenTool, Archive, HardDrive, KeyRound, Library as Vaults, Info, AlertOctagon,
   Download, Upload, CheckCircle2, AlertTriangle, ShieldCheck, Shield, Loader2, Lock,
-  Keyboard, Check, Plus, ArrowLeftRight, Trash2, Scale, ExternalLink
+  Keyboard, Check, Plus, ArrowLeftRight, Trash2, Scale, ExternalLink, FolderInput, FolderSync, Tags
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -10,12 +10,14 @@ import {
   switchVault, navigate, vault as currentVault, emptyTrash, purgeOrphanFiles
 } from '../../store';
 import { db } from '../../db';
-import { exportVault, importArchive, importAny, pickAndImportReview, pickFile } from '../export';
+import { exportVault, importArchive, importAny, pickAndImportReview, pickFile, hasBackupPassword, setBackupPassword } from '../export';
+import { folderStale, folderSupported, forgetFolder, pickFolder, resumeFolder, runFolderBackup, useFolder, KEEP } from '../export/folder';
+import { hasSample, removeSample, USE_CASES } from '../../sample';
 import { renameVault } from '../../store';
 import { ask, confirmDialog } from '../../ui/Dialogs';
 import { fmtBytes } from '../../util/misc';
 import { longDate, relTime } from '../../util/dates';
-import type { ID, PaperStyle, ThemeName } from '../../types';
+import type { ID, PaperStyle, ThemeName, UseCase } from '../../types';
 import { LOCK_AFTER_KEY, readLockAfter } from './LockScreen';
 import { hashPin, verifyPin, PIN_LEN_KEY } from './pin';
 import { LICENCES } from './licences';
@@ -129,12 +131,18 @@ const PAPERS: [PaperStyle, string][] = [['blank', 'Blank'], ['ruled', 'Ruled'], 
 
 function General() {
   const st = useSettings();
+  const sample = useStore((s) => hasSample(s));
   const [author, setAuthor] = useState(st.author);
   useEffect(() => setAuthor(st.author), [st.author]);
   return (
     <Section id="general" title="General" icon={SlidersHorizontal}>
       <Row label="Your name" hint="Used on time stamps, ticks, sign-offs, status changes and history.">
         <input className="input set-input" value={author} onChange={(e) => setAuthor(e.target.value)} onBlur={() => { const v = author.trim() || 'Me'; if (v !== st.author) { updateSettings({ author: v }); toast('Name updated'); } }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      </Row>
+      <Row label="I use UniNote for" hint="Puts the page kinds that fit first in the New page dialog.">
+        <select className="select set-input" aria-label="I use UniNote for" value={st.useCase ?? 'engineer'} onChange={(e) => updateSettings({ useCase: e.target.value as UseCase })}>
+          {USE_CASES.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+        </select>
       </Row>
       <Row label="Default units" hint="New calculations display results in this system. Pages can override it.">
         <div className="seg">
@@ -166,6 +174,17 @@ function General() {
           ))}
         </div>
       </Row>
+      <Row label="Due actions on the app icon" hint="Shows how many actions are due or overdue. Works when UniNote is installed as an app.">
+        <Switch on={st.dueBadge !== false} onChange={(v) => updateSettings({ dueBadge: v })} label="Due actions on the app icon" />
+      </Row>
+      <Row label="Tags" hint="Rename a tag everywhere, or merge two into one.">
+        <button className="btn sm outline" onClick={() => setUI({ dialog: { name: 'tags' } })}><Tags size={13} /> Manage tags…</button>
+      </Row>
+      {sample && (
+        <Row label="Sample notes" hint="Moves the notes UniNote came with to the trash. Your own notes stay.">
+          <button className="btn sm outline" onClick={() => { void removeSample(); }}><Trash2 size={13} /> Remove sample notes</button>
+        </Row>
+      )}
     </Section>
   );
 }
@@ -269,7 +288,12 @@ function Backup() {
           try { await importArchive(f); } finally { setBusy(''); }
         }} />
       </div>
+      <FolderRow />
+      <PasswordRow />
       <div className="set-actions">
+        <button className="btn outline" onClick={() => setUI({ dialog: { name: 'import' } })}>
+          <FolderInput size={15} /> Import from Notion, OneNote or Evernote…
+        </button>
         <button className="btn outline" onClick={async () => { const f = await pickFile('.md,.markdown,.txt,.zip,.docx,.xlsx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); if (f?.[0]) await importAny(f[0]); }}>
           <Upload size={15} /> Import Markdown / text / Word / Excel…
         </button>
@@ -288,6 +312,63 @@ function Backup() {
         </select>
       </Row>
     </Section>
+  );
+}
+
+function FolderRow() {
+  const f = useFolder();
+  if (!folderSupported()) return (
+    <Row label="Automatic backup to a folder" hint="Works in Chrome and Edge on a computer. In this browser, UniNote reminds you to export instead.">
+      <span className="chip">Not available</span>
+    </Row>
+  );
+  const last = f.lastAt ? `Last saved ${relTime(f.lastAt)}.` : 'Nothing saved yet.';
+  const hint = {
+    off: `Saves a copy every day you use UniNote and keeps the newest ${KEEP}. Pick a folder that Drive, OneDrive or Dropbox syncs to have a copy elsewhere too.`,
+    ready: `Folder “${f.name}”. ${last} Keeps the newest ${KEEP} copies.`,
+    running: `Saving to “${f.name}”…`,
+    paused: `The browser needs your permission to write to “${f.name}” again. ${last}`,
+    error: f.error ?? 'The last backup could not be written.'
+  }[f.state];
+  return (
+    <Row label={<>Automatic backup to a folder {f.state === 'ready' && !folderStale(f) && <span className="chip green"><CheckCircle2 size={11} /> On</span>}{(f.state === 'paused' || f.state === 'error') && <span className="chip amber"><AlertTriangle size={11} /> Stopped</span>}</>} hint={hint}>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+        {f.state === 'paused' && <button className="btn sm primary" onClick={() => { void resumeFolder(); }}>Allow access</button>}
+        {f.state === 'ready' && <button className="btn sm outline" onClick={async () => { if (await runFolderBackup(true)) toast('Backup saved to the folder', { tone: 'ok' }); }}>Back up now</button>}
+        <button className={'btn sm ' + (f.state === 'off' ? 'primary' : 'outline')} disabled={f.state === 'running'} onClick={() => { void pickFolder(); }}><FolderSync size={13} /> {f.state === 'off' ? 'Choose folder…' : 'Change…'}</button>
+        {f.state !== 'off' && <button className="btn sm outline" disabled={f.state === 'running'} onClick={async () => { await forgetFolder(); toast('Automatic backup stopped. The files in the folder stay.'); }}>Stop</button>}
+      </div>
+    </Row>
+  );
+}
+
+function PasswordRow() {
+  const vaultId = useStore((s) => s.vaultId);
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => { let live = true; hasBackupPassword().then((v) => { if (live) setOn(v); }); return () => { live = false; }; }, [vaultId]);
+  const set = async () => {
+    const a = await ask({ title: 'Backup password', label: 'Password, at least 8 characters', password: true, confirm: 'Next', message: 'From now on every backup is encrypted with it. If you forget it, nobody can open those backups, and there is no reset.' });
+    if (a == null) return;
+    if (a.length < 8) { toast('Use at least 8 characters', { tone: 'warn' }); return; }
+    const b = await ask({ title: 'Backup password', label: 'Type it once more', password: true, confirm: 'Set password' });
+    if (b == null) return;
+    if (a !== b) { toast('The two passwords differ. Nothing was changed.', { tone: 'warn' }); return; }
+    await setBackupPassword(a);
+    setOn(true);
+    toast('New backups will be encrypted', { tone: 'ok' });
+  };
+  const remove = async () => {
+    if (!(await confirmDialog({ title: 'Stop encrypting backups?', message: 'New backups can be opened by anyone who has the file. Backups you already made still need the password.', confirm: 'Stop encrypting' }))) return;
+    await setBackupPassword(null);
+    setOn(false);
+  };
+  return (
+    <Row label="Password for backups" hint={on ? 'Backups are encrypted. Keep the password somewhere safe: it cannot be recovered.' : 'Encrypts backup files, for example before they go to a shared drive.'}>
+      <div className="row" style={{ gap: 6 }}>
+        <button className="btn sm outline" disabled={on === null} onClick={set}><KeyRound size={13} /> {on ? 'Change…' : 'Set password…'}</button>
+        {on && <button className="btn sm outline" onClick={remove}>Remove</button>}
+      </div>
+    </Row>
   );
 }
 

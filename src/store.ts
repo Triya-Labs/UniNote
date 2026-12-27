@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { db } from './db';
 import type {
   Block, BlockType, CustomKind, FileRec, ID, Notebook, Page, PageKind, Revision, SavedView,
-  Snapshot, Source, StatusState, Vault, VaultSettings
+  Snapshot, Source, StatusState, StudyCard, Vault, VaultSettings
 } from './types';
 import { uid } from './util/id';
 import { isoDate, longDate } from './util/dates';
@@ -27,6 +27,8 @@ export type Route =
   | { name: 'day'; date: string }
   | { name: 'notebook'; notebookId: ID }
   | { name: 'trash' }
+  | { name: 'study' }
+  | { name: 'templates' }
   | { name: 'settings' };
 
 export type ContextTab = 'outline' | 'quantities' | 'sources' | 'links' | 'history' | 'comments';
@@ -49,6 +51,7 @@ export interface UIState {
   historyPreview: { pageId: ID; snapshotId: ID } | null;
   printPageId: ID | null;
   penActive: boolean; // pen palette visible
+  dialog: { name: 'find' } | { name: 'tags' } | { name: 'import' } | { name: 'card'; card: Pick<StudyCard, 'front' | 'back'> & Partial<StudyCard> } | null;
   locked: boolean; // app lock screen shown
 }
 
@@ -72,6 +75,7 @@ export interface AppState {
   sources: Record<ID, Source>;
   views: SavedView[];
   customKinds: CustomKind[];
+  cards: Record<ID, StudyCard>;
   recents: ID[];
   saveState: SaveState;
   storage: { usage: number; quota: number; persisted: boolean };
@@ -118,6 +122,7 @@ const initialUI = (): UIState => ({
   historyPreview: null,
   printPageId: null,
   penActive: false,
+  dialog: null,
   locked: false
 });
 
@@ -130,6 +135,7 @@ export const useStore = create<AppState>(() => ({
   sources: {},
   views: [],
   customKinds: [],
+  cards: {},
   recents: [],
   saveState: 'saved',
   storage: { usage: 0, quota: 0, persisted: false },
@@ -460,12 +466,13 @@ async function createSystemNotebooks(vaultId: ID) {
 async function loadVault(vaults: Vault[], vaultId: ID) {
   // Everything first paint needs in one round trip — the last page too, so the route is set in the same tick as
   // ready: true and the app renders once, straight onto that page.
-  const [nbs, pages, sources, views, kinds, recents, lastMeta] = await Promise.all([
+  const [nbs, pages, sources, views, kinds, cards, recents, lastMeta] = await Promise.all([
     db.notebooks.where('vaultId').equals(vaultId).toArray(),
     db.pages.where('vaultId').equals(vaultId).toArray(),
     db.sources.where('vaultId').equals(vaultId).toArray(),
     db.views.where('vaultId').equals(vaultId).toArray(),
     db.kinds.where('vaultId').equals(vaultId).toArray(),
+    db.cards.where('vaultId').equals(vaultId).toArray(),
     db.meta.get('recents:' + vaultId),
     db.meta.get('lastPage:' + vaultId)
   ]);
@@ -478,6 +485,7 @@ async function loadVault(vaults: Vault[], vaultId: ID) {
     sources: Object.fromEntries(sources.map((s) => [s.id, s])),
     views,
     customKinds: kinds,
+    cards: Object.fromEntries(cards.map((c) => [c.id, c])),
     recents: recents?.value ?? [],
     ready: true
   });
@@ -641,6 +649,10 @@ export interface NewPageOpts {
   open?: boolean;
   capture?: Page['capture'];
   props?: Record<string, string>;
+  tags?: string[];
+  /** Imported notes keep their own dates. */
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 export function createPage(o: NewPageOpts): ID {
@@ -675,12 +687,12 @@ export function createPage(o: NewPageOpts): ID {
     order: siblings.length,
     title: o.title ?? '',
     kind,
-    createdAt: now,
-    updatedAt: now,
+    createdAt: o.createdAt ?? now,
+    updatedAt: o.updatedAt ?? o.createdAt ?? now,
     blocks,
     header,
     props: o.props ?? {},
-    tags: [],
+    tags: o.tags ?? [],
     status: 'draft',
     statusLog: [],
     rev: 'A',
@@ -803,7 +815,7 @@ function routeAlive(r: Route) {
 }
 
 /** Step away from anything on screen that has just been trashed. */
-function leaveTrashed() {
+export function leaveTrashed() {
   const { split, route } = get().ui;
   if (split?.kind === 'page' && !routeAlive({ name: 'page', pageId: split.pageId })) setUI({ split: null });
   if (!routeAlive(route)) goBackOrJournal();
@@ -1016,7 +1028,7 @@ export const canRedo = () => redoStack.length > 0;
 export const undoLabel = () => undoStack[undoStack.length - 1]?.label;
 export const redoLabel = () => redoStack[redoStack.length - 1]?.label;
 
-function applyEntry(e: UndoEntry, blocks: Block[]): boolean {
+function applyEntry(e: UndoEntry, blocks: Block[], stay = false): boolean {
   const p = get().pages[e.pageId];
   if (!p || p.trashed) { toast('That page no longer exists', { tone: 'warn' }); return false; }
   if (p.locked) { lockedNotice(e.pageId); return false; }
@@ -1024,7 +1036,7 @@ function applyEntry(e: UndoEntry, blocks: Block[]): boolean {
   if (!canWrite()) return false;
   applyingHistory = true;
   try { putPage(e.pageId, { blocks }); } finally { applyingHistory = false; }
-  if (currentPageId() !== e.pageId) navigate({ name: 'page', pageId: e.pageId });
+  if (!stay && currentPageId() !== e.pageId) navigate({ name: 'page', pageId: e.pageId });
   return true;
 }
 
@@ -1033,6 +1045,8 @@ interface StepOpts {
   pageId?: ID;
   /** No toast: the change is visible at the caret. */
   quiet?: boolean;
+  /** Do not open the page that changed (undoing a change to many pages). */
+  stay?: boolean;
 }
 
 /** Take the newest entry off a stack. Entries hold one page's blocks, so each page's steps can be taken on their own. */
@@ -1046,7 +1060,7 @@ function takeEntry(stack: UndoEntry[], pageId?: ID): UndoEntry | undefined {
 export function undo(opts: StepOpts = {}): string | null {
   const e = takeEntry(undoStack, opts.pageId);
   if (!e) { if (!opts.quiet) toast('Nothing to undo'); return null; }
-  if (!applyEntry(e, e.before)) { undoStack.push(e); return null; }
+  if (!applyEntry(e, e.before, opts.stay)) { undoStack.push(e); return null; }
   e.closed = true;
   redoStack.push(e);
   if (!opts.quiet) toast(`Undid: ${e.label}`, { action: { label: 'Redo', run: () => { redo(); } } });
@@ -1192,6 +1206,49 @@ export function moveBlock(pageId: ID, blockId: ID, toIndex: number) {
   }, { undo: 'Move block' });
 }
 
+// ------------------------------------------------------------------ several blocks at once
+
+/** The page's blocks among `ids` that may be changed, in page order. */
+const editableAmong = (p: Page, ids: ID[]) => { const want = new Set(ids); return p.blocks.filter((b) => want.has(b.id) && canEditBlock(p, b)); };
+
+/** Delete blocks as one undo step. Locked ones stay. Returns how many went. */
+export function removeBlocks(pageId: ID, ids: ID[], label = 'Delete blocks'): number {
+  const p = get().pages[pageId];
+  if (!p) return 0;
+  const gone = new Set(editableAmong(p, ids).map((b) => b.id));
+  if (!gone.size) { lockedNotice(pageId); return 0; }
+  rewriteBlocks(pageId, label, (bs) => { const out = bs.filter((b) => !gone.has(b.id)); return out.length ? out : [makeBlock('text')]; });
+  return gone.size;
+}
+
+/** Move blocks together, in page order, so they start at `toIndex` (an index into the page as it is now). */
+export function moveBlocks(pageId: ID, ids: ID[], toIndex: number): boolean {
+  const p = get().pages[pageId];
+  if (!p) return false;
+  if (!canEditPage(p)) { lockedNotice(pageId); return false; }
+  const moving = editableAmong(p, ids);
+  if (!moving.length) { lockedNotice(pageId); return false; }
+  const at = Math.max(signatureIndex(p) + 1, Math.min(p.blocks.length, toIndex));
+  const set = new Set(moving.map((b) => b.id));
+  return rewriteBlocks(pageId, 'Move blocks', (bs) => [
+    ...bs.slice(0, at).filter((b) => !set.has(b.id)), ...moving, ...bs.slice(at).filter((b) => !set.has(b.id))
+  ]);
+}
+
+/** Move or copy blocks to the end of another page. Copies get their own ids, and references among them follow. */
+export function transferBlocks(fromId: ID, ids: ID[], toId: ID, copy = false): number {
+  const from = get().pages[fromId], to = get().pages[toId];
+  if (!from || !to || !canWrite()) return 0;
+  if (to.locked) { lockedNotice(toId); return 0; }
+  const want = new Set(ids);
+  const blocks = copy ? from.blocks.filter((b) => want.has(b.id)) : editableAmong(from, ids);
+  if (!blocks.length) { lockedNotice(fromId); return 0; }
+  // Out of the old page first, so a block is never on two pages under one id.
+  if (!copy) removeBlocks(fromId, blocks.map((b) => b.id), 'Move to page');
+  insertBlocks(toId, null, copy ? cloneBlocks(blocks) : blocks);
+  return blocks.length;
+}
+
 export function moveBlockBy(pageId: ID, blockId: ID, delta: number) {
   const i = get().pages[pageId].blocks.findIndex((x) => x.id === blockId);
   moveBlock(pageId, blockId, i + delta);
@@ -1335,7 +1392,46 @@ export function saveCustomKind(pageId: ID, name: string) {
   const k: CustomKind = { id: uid(), vaultId: get().vaultId, name, icon: 'Stamp', header: Object.keys(p.header), blocks: structuredClone(p.blocks) };
   set({ customKinds: [...get().customKinds, k] });
   db.kinds.put(k);
-  toast(`Saved “${name}” as a page kind`);
+  toast(`Saved “${name}” as a page kind`, { action: { label: 'See your kinds', run: () => navigate({ name: 'templates' }) } });
+}
+
+/** `id` brings a deleted kind back under its own id, so pages made from it find it again. */
+export function addCustomKind(k: Omit<CustomKind, 'id' | 'vaultId'>, id: ID = uid()): ID {
+  if (!canWrite()) return '';
+  const kind: CustomKind = { ...k, id, vaultId: get().vaultId };
+  set({ customKinds: [...get().customKinds, kind] });
+  db.kinds.put(kind);
+  return kind.id;
+}
+
+export function renameCustomKind(id: ID, name: string) {
+  if (!canWrite()) return;
+  const customKinds = get().customKinds.map((k) => (k.id === id ? { ...k, name } : k));
+  set({ customKinds });
+  const k = customKinds.find((x) => x.id === id);
+  if (k) db.kinds.put(k);
+}
+
+/** Pages made from the kind keep their content; they just lose the kind's name. */
+export function deleteCustomKind(id: ID) {
+  if (!canWrite()) return;
+  set({ customKinds: get().customKinds.filter((k) => k.id !== id) });
+  db.kinds.delete(id);
+}
+
+// ------------------------------------------------------------------ study cards
+
+export function putCard(c: StudyCard) {
+  if (!canWrite()) return;
+  set({ cards: { ...get().cards, [c.id]: c } });
+  db.cards.put(c).catch((e) => { console.error('[UniNote] card not saved', e); toast('Could not save the card: ' + errorText(e), { tone: 'err' }); });
+}
+
+export function deleteCard(id: ID) {
+  if (!canWrite()) return;
+  const { [id]: _, ...cards } = get().cards;
+  set({ cards });
+  db.cards.delete(id);
 }
 
 // ------------------------------------------------------------------ install prompt

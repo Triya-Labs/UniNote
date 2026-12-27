@@ -5,6 +5,7 @@ import { useStore, useSettings, updateSettings } from '../../store';
 import { isoDateTime } from '../../util/dates';
 import { exportVault, importAny } from './archive';
 import { pickFile } from './files';
+import { folderCovers, useFolder } from './folder';
 import './export.css';
 
 const SNOOZE_KEY = 'uninote.backupSnoozeUntil';
@@ -31,7 +32,8 @@ export function BackupReminder() {
   const { due, label, at } = useBackupStatus();
   const [snoozedUntil, setSnoozedUntil] = useState(readSnooze);
   const [busy, setBusy] = useState(false);
-  if (!ready || !due || snoozedUntil > Date.now()) return null;
+  const covered = useFolder(folderCovers);
+  if (!ready || !due || covered || snoozedUntil > Date.now()) return null;
   const snooze = () => {
     const until = Date.now() + 864e5;
     try { localStorage.setItem(SNOOZE_KEY, String(until)); } catch { /* private mode */ }

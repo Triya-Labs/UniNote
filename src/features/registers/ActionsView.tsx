@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
-import { ListTodo, Check, User, CalendarClock, AlertTriangle, ArrowUpRight, Lock, PartyPopper, ChevronDown } from 'lucide-react';
+import { CalendarPlus, ListTodo, Check, User, CalendarClock, AlertTriangle, ArrowUpRight, Lock, PartyPopper, ChevronDown } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore, navigate, openPage, updateBlock, canEditBlock, settings, toast, useSettings } from '../../store';
 import { Inline } from '../../editor/inline';
 import { kindIcon } from '../../kinds';
 import { addDays, isoDate, relTime, parseIso } from '../../util/dates';
 import type { Block, ChecklistData, ChecklistItem, ID, Page } from '../../types';
+import { download } from '../../util/misc';
+import { actionsToIcs } from './ics';
 import { NotebookSelect, useLocalPref } from './shared';
 import './registers.css';
 
@@ -78,6 +80,11 @@ export function ActionsView({ notebookId }: { notebookId?: string }) {
     g.done.sort((x, y) => (y.item.doneAt ?? 0) - (x.item.doneAt ?? 0));
     return g;
   }, [filtered, today, weekEnd]);
+  const dated = filtered.filter((a) => !a.item.done && a.item.due);
+  const toCalendar = () => {
+    download(`UniNote-actions-${today}.ics`, new Blob([actionsToIcs(dated)], { type: 'text/calendar' }));
+    toast(`${dated.length} due date${dated.length === 1 ? '' : 's'} saved as a calendar file. Open it to add them to your calendar.`);
+  };
   const openN = filtered.length - grouped.done.length;
 
   return (
@@ -102,6 +109,7 @@ export function ActionsView({ notebookId }: { notebookId?: string }) {
           <button className="switch" role="switch" aria-checked={all} onClick={() => setAll(!all)} aria-label="Include every checklist item" />
           <span className="small">Every checklist item</span>
         </label>
+        <button className="btn sm outline" style={{ marginLeft: 'auto' }} disabled={!dated.length} onClick={toCalendar} title="A file with every open due date shown here, for Google, Outlook or Apple Calendar"><CalendarPlus size={14} /> Add to calendar</button>
       </div>
 
       {filtered.length === 0 ? (
