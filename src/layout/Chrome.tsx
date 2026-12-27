@@ -7,6 +7,7 @@ import {
   useStore, setUI, updateSettings, currentPageId, scratchPages, openJournal, navigate, createPage, systemNotebook,
   vaultNotebooks, useSettings, requestPersist, toast, dismissToast, insertBlock
 } from '../store';
+import { linkTitle } from '../util/titles';
 import { KINDS } from '../kinds';
 import { Modal } from '../ui/Modal';
 import { fmtBytes } from '../util/misc';
@@ -149,7 +150,7 @@ export function NewPageDialog() {
     // Flow G: minutes created from a journal day carry that day's date and are linked from the journal entry.
     const t = title.trim() || (journal ? `Meeting ${journal.journalDate ?? ''}`.trim() : '');
     const id = createPage({ notebookId: nbId, parentId: req.parentId ?? null, title: t, kind, open: true, header: journal?.journalDate ? { Date: journal.journalDate } : undefined });
-    if (journal && id) insertBlock(journal.id, null, 'text', { text: `Meeting minutes: [[${t}]]`, variant: 'p' }, { focus: false });
+    if (journal && id) insertBlock(journal.id, null, 'text', { text: `Meeting minutes: [[${linkTitle(t)}]]`, variant: 'p' }, { focus: false });
     close();
   };
   const nbs = vaultNotebooks({ ...useStore.getState(), notebooks }).filter((n) => n.system !== 'journal');
@@ -192,9 +193,9 @@ export function NewPageDialog() {
 // ------------------------------------------------------------------ Shortcut sheet
 
 const SHORTCUTS: { group: string; items: [string, string][]; when?: string[] }[] = [
-  { group: 'Anywhere', items: [['Ctrl K', 'Search & commands'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo a block change (outside text)'], ['Ctrl Shift Space', 'Capture'], ['Ctrl J', "Today's journal"], ['Ctrl N', 'New page'], ['Ctrl \\', 'Toggle sidebar'], ['Ctrl .', 'Toggle context panel'], ['Alt ←', 'Back'], ['?', 'This sheet'], ['Ctrl /', 'This sheet, also while typing']] },
+  { group: 'Anywhere', items: [['Ctrl K', 'Search & commands'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo'], ['Ctrl Shift Space', 'Capture'], ['Ctrl J', "Today's journal"], ['Ctrl N', 'New page'], ['Ctrl \\', 'Toggle sidebar'], ['Ctrl .', 'Toggle context panel'], ['Alt ←', 'Back'], ['?', 'This sheet'], ['Ctrl /', 'This sheet, also while typing']] },
   { group: 'Any block', items: [['Tab', 'Next block outline'], ['Enter', 'Edit the focused block'], ['Alt ↑ / ↓', 'Move block'], ['Ctrl D', 'Duplicate block'], ['Del', 'Delete block (with the block outline focused)'], ['Tab / Shift Tab', 'Indent / outdent (text, checklist)']] },
-  { group: 'Writing', when: ['text', 'checklist', 'callout', 'quote'], items: [['/', 'Insert block'], ['=', 'Start a calculation (empty line)'], ['[[', 'Link a page'], ['((', 'Link a block'], ['@', 'Cite a source'], ['{{', 'Insert a quantity'], ['$…$', 'Inline math'], ['\\alpha + space', 'Greek & symbols'], ['# / - / 1. / [] / > / ```', 'Markdown shortcuts'], ['Ctrl B / I / E / M', 'Bold / italic / code / math'], ['Esc', 'Leave the text, keep the block focused']] },
+  { group: 'Writing', when: ['text', 'checklist', 'callout', 'quote'], items: [['/', 'Insert block'], ['=', 'Start a calculation (empty line)'], ['[[', 'Link a page'], ['((', 'Link a block'], ['@', 'Cite a source'], ['{{', 'Insert a quantity'], ['$…$', 'Inline math'], ['\\alpha + space', 'Greek & symbols'], ['# / - / 1. / [] / > / ```', 'Markdown shortcuts'], ['Ctrl B / I / E / M', 'Bold / italic / code / math'], ['Ctrl Shift V', 'Paste as plain text'], ['Esc', 'Leave the text, keep the block focused']] },
   { group: 'Calculation', when: ['calc'], items: [['name = expr', 'Define a quantity'], ['-> mm', 'Show result in a unit'], ['a < b', 'Check, shows OK / NOT OK'], ['@Page.name', 'Use a value from another page'], ['steel.S_y', 'Property card value']] },
   { group: 'Checklist', when: ['checklist'], items: [['Ctrl Enter', 'Tick item'], ['Tab / Shift Tab', 'Indent / outdent item'], ['Enter on empty', 'Leave list']] },
   { group: 'Pen', when: ['sketch', 'image', 'diagram'], items: [['P', 'Pen palette'], ['E', 'Eraser'], ['L', 'Lasso'], ['Hold still', 'Straighten line / close shape'], ['Double-tap', 'Undo last stroke']] }

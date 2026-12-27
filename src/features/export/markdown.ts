@@ -52,6 +52,8 @@ export interface ParsedMd {
   blocks: Block[];
   /** Relative paths of images/files referenced (for zip imports). */
   assets: { blockId: ID; path: string }[];
+  /** Pictures left out of a paste (the clipboard only links to them). */
+  skippedImages?: number;
 }
 
 const CALLOUT_LABELS: Record<string, CalloutType> = {
@@ -76,7 +78,9 @@ function inlineFromMd(s: string): string {
     .replace(/<br\s*\/?>/gi, ' ');
 }
 
-export function parseMarkdown(src: string, opts: { plain?: boolean } = {}): ParsedMd {
+/** `plain`: paragraphs only. `paste`: a fragment going into an existing page — no front matter or page title is taken out,
+ *  line breaks inside paragraphs stay, and pictures and local files (which cannot be reached) are left out. */
+export function parseMarkdown(src: string, opts: { plain?: boolean; paste?: boolean } = {}): ParsedMd {
   const out: ParsedMd = { tags: [], header: {}, blocks: [], assets: [] };
   let text = src.replace(/\r\n?/g, '\n').replace(/^﻿/, '');
 
@@ -89,7 +93,7 @@ export function parseMarkdown(src: string, opts: { plain?: boolean } = {}): Pars
   }
 
   // YAML front matter (simple key: value lines)
-  const fm = /^---\n([\s\S]*?)\n---\n?/.exec(text);
+  const fm = opts.paste ? null : /^---\n([\s\S]*?)\n---\n?/.exec(text);
   if (fm) {
     text = text.slice(fm[0].length);
     for (const line of fm[1].split('\n')) {
@@ -111,7 +115,7 @@ export function parseMarkdown(src: string, opts: { plain?: boolean } = {}): Pars
   let i = 0;
   let para: string[] = [];
   const flushPara = () => {
-    if (para.length) B.push(makeBlock('text', { text: inlineFromMd(para.join(' ').trim()), variant: 'p' }));
+    if (para.length) B.push(makeBlock('text', { text: inlineFromMd(para.join(opts.paste ? '\n' : ' ').trim()), variant: 'p' }));
     para = [];
   };
   const pushText = (t: string, variant: TextVariant, indent = 0) => B.push(makeBlock('text', { text: inlineFromMd(t), variant, ...(indent ? { indent } : {}) }));
@@ -174,7 +178,8 @@ export function parseMarkdown(src: string, opts: { plain?: boolean } = {}): Pars
     if (hm) {
       flushPara();
       const level = hm[1].length;
-      if (level === 1 && !out.title && !B.length) out.title = hm[2];
+      if (opts.paste) pushText(hm[2], ('h' + level) as TextVariant);
+      else if (level === 1 && !out.title && !B.length) out.title = hm[2];
       else if (level === 1 && out.title && hm[2].trim() === out.title.trim() && !B.length) { /* duplicate title */ }
       else pushText(hm[2], ('h' + Math.min(6, level)) as TextVariant);
       i++;
@@ -251,6 +256,7 @@ export function parseMarkdown(src: string, opts: { plain?: boolean } = {}): Pars
 
     // standalone image
     const img = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/.exec(trimmed);
+    if (img && opts.paste) { flushPara(); out.skippedImages = (out.skippedImages ?? 0) + 1; i++; continue; }
     if (img) {
       flushPara();
       const b = makeBlock('image', { caption: img[1] });
@@ -261,7 +267,7 @@ export function parseMarkdown(src: string, opts: { plain?: boolean } = {}): Pars
     }
     // standalone link to a local file
     const lnk = /^\[([^\]]+)\]\(((?!https?:)[^)\s]+\.(?!md\b)\w{1,5})\)$/i.exec(trimmed);
-    if (lnk) {
+    if (lnk && !opts.paste) {
       flushPara();
       const b = makeBlock('file', { name: lnk[1] });
       B.push(b);
@@ -277,6 +283,6 @@ export function parseMarkdown(src: string, opts: { plain?: boolean } = {}): Pars
     i++;
   }
   flushPara();
-  if (!out.blocks.length) out.blocks.push(makeBlock('text'));
+  if (!out.blocks.length && !opts.paste) out.blocks.push(makeBlock('text'));
   return out;
 }

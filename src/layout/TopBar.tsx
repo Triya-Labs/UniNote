@@ -30,6 +30,7 @@ export function TopBar() {
       case 'actions': return 'Actions';
       case 'day': return longDate(route.date);
       case 'notebook': return nbTitle ?? 'Notebook';
+      case 'trash': return 'Trash';
       case 'settings': return 'Settings';
     }
   })();

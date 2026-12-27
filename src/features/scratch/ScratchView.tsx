@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import {
-  useStore, setUI, openPage, movePage, putPage, ensureJournal, insertBlocks, toast, systemNotebook,
+  useStore, setUI, openPage, movePage, putPage, trashPage, restorePage, ensureJournal, insertBlocks, toast, systemNotebook,
   vaultNotebooks, vaultPages, createNotebook, settings, fileUrl, scratchPages
 } from '../../store';
 import { kindDef, kindIcon, kindName } from '../../kinds';
@@ -115,14 +115,14 @@ function appendToPage(p: Page, targetId: ID, label: string) {
   const blocks = [stampFor(p), ...p.blocks.filter((b) => !(b.type === 'text' && !b.data.text?.trim()))];
   if (p.title) blocks.splice(1, 0, makeBlock('text', { text: p.title, variant: 'h3' }));
   insertBlocks(targetId, null, blocks);
-  putPage(p.id, { trashed: true });
+  putPage(p.id, { trashed: true, trashedAt: Date.now() }, { touch: false });
   const ids = new Set(blocks.map((b) => b.id));
   toast(label, {
     action: {
       label: 'Undo',
       run: () => {
         putPage(targetId, (t) => ({ blocks: t.blocks.filter((b) => !ids.has(b.id)) }));
-        putPage(p.id, { trashed: false });
+        restorePage(p.id);
       }
     }
   });
@@ -135,8 +135,7 @@ function appendToJournal(p: Page) {
 }
 
 function discard(p: Page) {
-  putPage(p.id, { trashed: true });
-  toast('Capture discarded', { action: { label: 'Undo', run: () => putPage(p.id, { trashed: false }) } });
+  trashPage(p.id, 'Capture discarded — it is in the trash');
 }
 
 // ------------------------------------------------------------------ view

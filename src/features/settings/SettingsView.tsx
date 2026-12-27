@@ -7,7 +7,7 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import {
   useStore, useSettings, updateSettings, requestPersist, refreshStorage, toast, setUI, vaultNotebooks, createVault,
-  switchVault, vault as currentVault, emptyTrash, purgeOrphanFiles
+  switchVault, navigate, vault as currentVault, emptyTrash, purgeOrphanFiles
 } from '../../store';
 import { db } from '../../db';
 import { exportVault, importArchive, importAny, pickAndImportReview, pickFile } from '../export';
@@ -373,6 +373,7 @@ function Storage() {
         <div className="set-tr"><span className="grow">Pages in the trash</span><span className="tnum xs muted">{bd ? bd.trashed : '…'}</span><span className="tnum xs set-tr-size" /></div>
       </div>
       <div className="set-actions">
+        <button className="btn outline" onClick={() => navigate({ name: 'trash' })}>Open the trash</button>
         <button className="btn outline" disabled={!bd || !bd.trashed || busy === 'trash'} onClick={async () => {
           const ok = await confirmDialog({ title: 'Empty the trash?', message: `${bd?.trashed ?? 0} trashed ${bd?.trashed === 1 ? 'page' : 'pages'} and their history will be deleted for good. Attachments no page uses any more are removed too.`, confirm: 'Empty trash', danger: true });
           if (!ok) return;

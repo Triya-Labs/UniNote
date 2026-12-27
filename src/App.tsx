@@ -17,6 +17,7 @@ import { PdfPane } from './features/pdf/PdfPane';
 import { SettingsView } from './features/settings/SettingsView';
 import { RegisterView } from './features/registers/RegisterView';
 import { ActionsView } from './features/registers/ActionsView';
+import { TrashView } from './features/trash/TrashView';
 import { DayView } from './features/day/DayView';
 import { CompareView } from './features/history/CompareView';
 import { PrintView } from './features/print/PrintView';
@@ -25,6 +26,8 @@ import { LockScreen } from './features/settings/LockScreen';
 import { BackupReminder } from './features/export';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { takeOver } from './tabs';
+import { installTransfer } from './editor/transfer';
+import { installNativeUndo, liveField, stepInField } from './editor/undo';
 import { X, AlertTriangle, Columns2 } from 'lucide-react';
 
 export function App() {
@@ -59,6 +62,10 @@ export function App() {
     return () => { gone = true; document.removeEventListener('visibilitychange', onVis); lock?.release?.(); };
   }, [st.fieldMode]);
 
+  // Paste and file drops into the page; the browser menu's Undo inside blocks.
+  useEffect(installTransfer, []);
+  useEffect(installNativeUndo, []);
+
   // Global keyboard shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -77,7 +84,11 @@ export function App() {
       else if (mod && e.key === '\\') { e.preventDefault(); setUI((u) => ({ sidebarOpen: !u.sidebarOpen })); }
       else if (mod && e.key === '.') { e.preventDefault(); setUI((u) => ({ contextOpen: !u.contextOpen })); }
       else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); }
-      // Block-level undo/redo outside text fields (text keeps the browser's own undo while focused).
+      // Undo/redo: a block's own text steps through the page history; other fields keep the browser's undo while focused.
+      else if (mod && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase()) && liveField(e.target)) {
+        e.preventDefault();
+        stepInField(e.key.toLowerCase() === 'y' || e.shiftKey ? 'redo' : 'undo', liveField(e.target)!);
+      }
       else if (mod && !typing && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
       else if (mod && !typing && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')) { e.preventDefault(); redo(); }
       // Ctrl+/ opens the shortcut sheet anywhere, also while typing (the sheet reads the focused block type as it opens).
@@ -117,6 +128,7 @@ export function App() {
       case 'actions': return <ActionsView notebookId={r.notebookId} />;
       case 'day': return <DayView date={r.date} />;
       case 'notebook': return <NotebookView notebookId={r.notebookId} />;
+      case 'trash': return <TrashView />;
       case 'settings': return <SettingsView />;
     }
   })();

@@ -1,0 +1,26 @@
+.trash-h {
+  margin: 20px auto 8px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.trash-list {
+  border: var(--stroke-w) solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+.trash-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 12px;
+}
+.trash-row + .trash-row {
+  border-top: 1px solid var(--line);
+}
+.trash-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}

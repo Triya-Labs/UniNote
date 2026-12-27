@@ -3,8 +3,9 @@ import { FileText, BookMarked, Plus, Hash, Sigma, Box } from 'lucide-react';
 import { Inline, rawOffsetFromPoint, symbolBeforeCaret, inlineToText } from './inline';
 import { Popover } from '../ui/Popover';
 import { caretRect } from '../util/caret';
-import { useStore, vaultPages, addSource } from '../store';
+import { useStore, vaultPages, addSource, breakUndo } from '../store';
 import { pageQuantities } from '../calc/api';
+import { linkTitle } from '../util/titles';
 import type { FocusWhere } from './types';
 
 export interface RichTextHandle {
@@ -125,7 +126,9 @@ export const RichText = forwardRef<RichTextHandle, Props>(function RichText(
     const ins = await s.insert();
     const caret = el.selectionStart;
     const next = value.slice(0, ac.start) + ins + value.slice(caret);
+    breakUndo();
     onChange(next);
+    breakUndo();
     setAc(null);
     const p = ac.start + ins.length;
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(p, p); });
@@ -146,6 +149,7 @@ export const RichText = forwardRef<RichTextHandle, Props>(function RichText(
         e.preventDefault();
         const c = el.selectionStart;
         const next = el.value.slice(0, sym.start) + sym.sym + el.value.slice(c);
+        breakUndo();
         onChange(next);
         const p = sym.start + sym.sym.length;
         requestAnimationFrame(() => el.setSelectionRange(p, p));
@@ -158,7 +162,9 @@ export const RichText = forwardRef<RichTextHandle, Props>(function RichText(
       e.preventDefault();
       const s = el.selectionStart, en = el.selectionEnd;
       const next = el.value.slice(0, s) + wrap + el.value.slice(s, en) + wrap + el.value.slice(en);
+      breakUndo();
       onChange(next);
+      breakUndo();
       requestAnimationFrame(() => el.setSelectionRange(s + wrap.length, en + wrap.length));
       return;
     }
@@ -239,7 +245,7 @@ function useSuggestions(ac: AC | null, pageId?: string): Sugg[] {
         .filter((p) => p.title && p.title.toLowerCase().includes(q))
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 8)
-        .map<Sugg>((p) => ({ key: p.id, label: p.title, sub: st.notebooks[p.notebookId]?.title, icon: FileText, insert: () => `[[${p.title}]]` }));
+        .map<Sugg>((p) => ({ key: p.id, label: p.title, sub: st.notebooks[p.notebookId]?.title, icon: FileText, insert: () => `[[${linkTitle(p.title)}]]` }));
       if (q && !list.some((s) => s.label.toLowerCase() === q)) list.push({ key: 'new', label: `Link new page “${ac.query.trim()}”`, icon: Plus, insert: () => `[[${ac.query.trim()}]]` });
       return list;
     }
