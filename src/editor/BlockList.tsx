@@ -42,7 +42,9 @@ export function BlockList({ page, editable, embedded = false }: { page: Page; ed
     return { visible, eqNums, listNums };
   }, [page.blocks]);
 
+  // Only blocks being moved; dropped files are handled for the whole page (editor/transfer.ts).
   const onDrop = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('application/x-uninote-block')) return;
     e.preventDefault();
     const raw = e.dataTransfer.getData('application/x-uninote-block');
     setDrop(null);
@@ -63,7 +65,7 @@ export function BlockList({ page, editable, embedded = false }: { page: Page; ed
   };
 
   return (
-    <div className="blocks" onDragOver={(e) => e.preventDefault()} onDrop={onDrop} onDragLeave={(e) => { if (e.currentTarget === e.target) setDrop(null); }}>
+    <div className="blocks" onDragOver={(e) => { if (e.dataTransfer.types.includes('application/x-uninote-block')) e.preventDefault(); }} onDrop={onDrop} onDragLeave={(e) => { if (e.currentTarget === e.target) setDrop(null); }}>
       {visible.map((b, i) => (
         <BlockShell
           key={b.id}

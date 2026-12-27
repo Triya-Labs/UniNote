@@ -52,6 +52,7 @@ export interface Notebook {
   system?: SystemNotebook;
   properties?: PropertyDef[];
   print?: { paper: 'A4' | 'Letter' | 'A3'; margins: number; logo?: string };
+  trashed?: boolean;
 }
 
 export type PageKind =
@@ -117,6 +118,11 @@ export interface Page {
   comments: Comment[];
   capture?: { at: number; place?: { lat: number; lon: number } };
   trashed?: boolean;
+  trashedAt?: number;
+  trashedWith?: ID; // notebook whose deletion trashed this page; restoring that notebook brings it back
+  trashedKids?: ID[]; // sub-pages moved up when this page was trashed; restoring it re-attaches them
+  aliases?: string[]; // earlier titles, so links that could not be rewritten still resolve
+  renamedFrom?: string; // title before a rename still being typed
 }
 
 // ---------------------------------------------------------------- Blocks

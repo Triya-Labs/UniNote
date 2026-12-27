@@ -12,7 +12,7 @@ import type { Notebook, PropertyDef } from '../types';
 export function NotebookView({ notebookId }: { notebookId: string }) {
   const nb = useStore((s) => s.notebooks[notebookId]);
   const pages = useStore(useShallow((s) => vaultPages(s).filter((p) => p.notebookId === notebookId).sort((a, b) => b.updatedAt - a.updatedAt)));
-  if (!nb) return <div className="empty">Notebook not found.</div>;
+  if (!nb || nb.trashed) return <div className="empty">Notebook not found.</div>;
   return (
     <div className="view">
       <header className="view-head">

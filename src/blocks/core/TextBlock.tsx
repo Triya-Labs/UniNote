@@ -4,7 +4,7 @@ import type { TextData, TextVariant, BlockType } from '../../types';
 import { RichText, type RichTextHandle } from '../../editor/RichText';
 import { caretLine } from '../../util/caret';
 import {
-  useStore, insertBlock, updateBlock, removeBlock, replaceBlock, setUI, moveBlockBy
+  useStore, insertBlock, updateBlock, removeBlock, replaceBlock, setUI, moveBlockBy, groupUndo, breakUndo
 } from '../../store';
 import { openSlash } from '../../editor/slash';
 import { focusBlock } from '../../editor/focus';
@@ -67,7 +67,9 @@ export function TextBlock({ block, page, editable, update, focus, clearFocus, ct
           const r = make(m);
           const rest = val.slice(caret);
           if ('variant' in r) {
+            breakUndo();
             update({ variant: r.variant, text: rest });
+            breakUndo();
             requestAnimationFrame(() => rt.current?.focus('start'));
           } else {
             replaceBlock(page.id, block.id, r.type, r.data);
@@ -83,9 +85,11 @@ export function TextBlock({ block, page, editable, update, focus, clearFocus, ct
         return true;
       }
       const before = val.slice(0, caret), after = val.slice(el.selectionEnd);
-      update({ text: before });
       const nextVariant: TextVariant = v === 'bullet' || v === 'numbered' ? v : 'p';
-      const id = insertBlock(page.id, block.id, 'text', { text: after, variant: nextVariant, indent: d.indent }, { focus: false });
+      const id = groupUndo('New line', () => {
+        update({ text: before });
+        return insertBlock(page.id, block.id, 'text', { text: after, variant: nextVariant, indent: d.indent }, { focus: false });
+      });
       focusBlock(id, 'start');
       return true;
     }
@@ -100,8 +104,10 @@ export function TextBlock({ block, page, editable, update, focus, clearFocus, ct
       if (prev && prev.type === 'text') {
         e.preventDefault();
         const joinAt = prev.data.text.length;
-        updateBlock(page.id, prev.id, { text: prev.data.text + val });
-        removeBlock(page.id, block.id, { silent: true });
+        groupUndo('Join lines', () => {
+          updateBlock(page.id, prev.id, { text: prev.data.text + val });
+          removeBlock(page.id, block.id, { silent: true });
+        });
         focusBlock(prev.id, joinAt);
         return true;
       }

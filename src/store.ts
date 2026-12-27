@@ -13,6 +13,7 @@ import { classifyDbError, SCHEMA_VERSION } from './db';
 import { safeBoot, clearCrash, errorText } from './boot';
 import { claimWriter, type TabRole } from './tabs';
 import { snapshotsToDrop } from './util/snapshots';
+import { formerTitles, renameInBlock, titleKey } from './util/titles';
 import { hashPin, isLegacyPin, PIN_LEN_KEY } from './features/settings/pin';
 
 // ------------------------------------------------------------------ UI state
@@ -25,6 +26,7 @@ export type Route =
   | { name: 'actions'; notebookId?: ID }
   | { name: 'day'; date: string }
   | { name: 'notebook'; notebookId: ID }
+  | { name: 'trash' }
   | { name: 'settings' };
 
 export type ContextTab = 'outline' | 'quantities' | 'sources' | 'links' | 'history' | 'comments';
@@ -150,7 +152,7 @@ export const settings = () => vault()?.settings ?? DEFAULT_SETTINGS;
 export const useSettings = () => useStore((s) => s.vaults.find((v) => v.id === s.vaultId)?.settings ?? DEFAULT_SETTINGS);
 
 export const vaultNotebooks = (s: AppState = get()) =>
-  Object.values(s.notebooks).filter((n) => n.vaultId === s.vaultId).sort((a, b) => a.order - b.order);
+  Object.values(s.notebooks).filter((n) => n.vaultId === s.vaultId && !n.trashed).sort((a, b) => a.order - b.order);
 
 export const vaultPages = (s: AppState = get()) =>
   Object.values(s.pages).filter((p) => p.vaultId === s.vaultId && !p.trashed);
@@ -166,9 +168,21 @@ export function pageChildren(parentId: ID | null, notebookId: ID, s: AppState = 
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
 }
 
+/** Pages by link title, rebuilt once per change of the pages map (every link on screen asks on every store change). */
+let titleIndex: { pages: Record<ID, Page>; vaultId: ID; map: Map<string, Page> } | null = null;
+
+/** The page a [[title]] points at. A page's current title wins; a title it used to have still finds it, because links in
+ *  issued, sealed or signed blocks are never rewritten. */
 export function findPageByTitle(title: string, s: AppState = get()): Page | undefined {
-  const t = title.trim().toLowerCase();
-  return vaultPages(s).find((p) => p.title.trim().toLowerCase() === t);
+  if (titleIndex?.pages !== s.pages || titleIndex.vaultId !== s.vaultId) {
+    const map = new Map<string, Page>();
+    const live = vaultPages(s);
+    const add = (t: string, p: Page) => { const k = titleKey(t); if (k && !map.has(k)) map.set(k, p); };
+    live.forEach((p) => add(p.title, p));
+    live.forEach((p) => formerTitles(p).forEach((t) => add(t, p)));
+    titleIndex = { pages: s.pages, vaultId: s.vaultId, map };
+  }
+  return titleIndex.map.get(titleKey(title));
 }
 
 /** Find a block anywhere in the vault. */
@@ -289,7 +303,7 @@ export async function purgeHistoryFor(pageIds: ID[]) {
   await db.revisions.where('pageId').anyOf(pageIds).delete();
 }
 
-/** Every file id referenced by live pages, sources and custom kinds in the current vault. */
+/** Every file id referenced by pages (trashed ones too: they can be restored), sources and custom kinds in the current vault. */
 export function referencedFileIds(s: AppState = get()): Set<ID> {
   const ids = new Set<ID>();
   const scan = (blocks: Block[]) => {
@@ -300,17 +314,17 @@ export function referencedFileIds(s: AppState = get()): Set<ID> {
       if (b.type === 'sketch' && d.bg) ids.add(d.bg);
     }
   };
-  for (const p of Object.values(s.pages)) if (p.vaultId === s.vaultId && !p.trashed) scan(p.blocks);
+  for (const p of Object.values(s.pages)) if (p.vaultId === s.vaultId) scan(p.blocks);
   for (const src of Object.values(s.sources)) if (src.vaultId === s.vaultId && src.fileId) ids.add(src.fileId);
   for (const k of s.customKinds) if (k.vaultId === s.vaultId) scan(k.blocks);
   return ids;
 }
 
-/** Delete files in this vault that no live page, source or kind references any more. Returns bytes freed. */
+/** Delete files in this vault that no page, source or kind references any more. Returns bytes freed. */
 export async function purgeOrphanFiles(): Promise<number> {
   const live = referencedFileIds();
-  // Files referenced by revisions and snapshots of live pages stay too (history must restore).
-  const livePages = vaultPages().map((p) => p.id);
+  // Files referenced by revisions and snapshots stay too (history must restore).
+  const livePages = Object.values(get().pages).filter((p) => p.vaultId === get().vaultId).map((p) => p.id);
   const hist = [...(await db.revisions.where('pageId').anyOf(livePages).toArray()), ...(await db.snapshots.where('pageId').anyOf(livePages).toArray())];
   for (const h of hist) for (const b of h.blocks) { const d: any = b.data ?? {}; if (d.fileId) live.add(d.fileId); if (Array.isArray(d.fileIds)) d.fileIds.forEach((x: ID) => live.add(x)); if (b.type === 'sketch' && d.bg) live.add(d.bg); }
   const all = await db.files.where('vaultId').equals(get().vaultId).toArray();
@@ -323,20 +337,34 @@ export async function purgeOrphanFiles(): Promise<number> {
   return bytes;
 }
 
-/** Permanently delete every trashed page in the vault with its history, then drop orphaned files. */
-export async function emptyTrash(): Promise<{ pages: number; bytes: number }> {
+/** Permanently delete trashed pages (and trashed notebooks) with their history, then drop orphaned files. */
+async function purgeTrashed(pageIds: ID[], notebookIds: ID[]): Promise<{ pages: number; bytes: number }> {
+  if (!canWrite()) return { pages: 0, bytes: 0 };
   await flush();
   const s = get();
-  const trashed = Object.values(s.pages).filter((p) => p.vaultId === s.vaultId && p.trashed);
-  const ids = trashed.map((p) => p.id);
-  const rest = { ...s.pages };
-  ids.forEach((id) => delete rest[id]);
-  set({ pages: rest });
+  const ids = pageIds.filter((id) => s.pages[id]?.trashed);
+  const nbs = notebookIds.filter((id) => s.notebooks[id]?.trashed);
+  const pages = { ...s.pages }, notebooks = { ...s.notebooks };
+  ids.forEach((id) => { delete pages[id]; delete lastSnapshot[id]; });
+  nbs.forEach((id) => delete notebooks[id]);
+  set({ pages, notebooks });
   await db.pages.bulkDelete(ids);
+  await db.notebooks.bulkDelete(nbs);
   await purgeHistoryFor(ids);
   const bytes = await purgeOrphanFiles();
   return { pages: ids.length, bytes };
 }
+
+export const trashedPages = (s: AppState = get()) => Object.values(s.pages).filter((p) => p.vaultId === s.vaultId && p.trashed);
+export const trashedNotebooks = (s: AppState = get()) => Object.values(s.notebooks).filter((n) => n.vaultId === s.vaultId && n.trashed);
+
+export const emptyTrash = () => purgeTrashed(trashedPages().map((p) => p.id), trashedNotebooks().map((n) => n.id));
+
+/** Delete one trashed page for good. */
+export const deletePageForever = (id: ID) => purgeTrashed([id], []);
+
+/** Delete a trashed notebook for good, with every trashed page that belongs to it. */
+export const deleteNotebookForever = (id: ID) => purgeTrashed(trashedPages().filter((p) => p.notebookId === id).map((p) => p.id), [id]);
 
 /** Keep the state a page had before its first edit this session, so nothing written earlier is lost. */
 function baselineSnapshot(p: Page) {
@@ -453,6 +481,9 @@ async function loadVault(vaults: Vault[], vaultId: ID) {
     recents: recents?.value ?? [],
     ready: true
   });
+  // A rename interrupted by closing the tab: finish it now.
+  for (const p of vaultPages()) if (p.renamedFrom !== undefined) pendingRenames.add(p.id);
+  commitRenames();
   // Open the last page used, or today's Journal.
   const last = safeBoot ? undefined : lastMeta?.value;
   const target = last && get().pages[last] && !get().pages[last].trashed ? last : ensureJournal(isoDate());
@@ -509,6 +540,7 @@ export function setUI(patch: Partial<UIState> | ((ui: UIState) => Partial<UIStat
 }
 
 export function navigate(route: Route, opts: { replace?: boolean } = {}) {
+  commitRenames();
   const ui = get().ui;
   const back = opts.replace ? ui.back : [...ui.back, ui.route].slice(-50);
   setUI({ route, back, historyPreview: null, compare: null });
@@ -524,6 +556,7 @@ export function navigate(route: Route, opts: { replace?: boolean } = {}) {
 
 export function goBack() {
   const ui = get().ui;
+  commitRenames();
   const prev = ui.back.at(-1);
   if (prev) setUI({ route: prev, back: ui.back.slice(0, -1) });
 }
@@ -576,19 +609,23 @@ export function updateNotebook(id: ID, patch: Partial<Notebook>) {
   scheduleFlush();
 }
 
-export async function deleteNotebook(id: ID) {
-  if (!canWrite()) return;
+/** Move a notebook and all its pages to the trash. Reversible until the trash is emptied. */
+export function deleteNotebook(id: ID) {
+  const nb = get().notebooks[id];
+  if (!nb || nb.system || !canWrite()) return;
   const pages = vaultPages().filter((p) => p.notebookId === id);
-  const { [id]: _, ...rest } = get().notebooks;
-  const allPages = { ...get().pages };
-  for (const p of pages) delete allPages[p.id];
-  set({ notebooks: rest, pages: allPages });
-  await db.notebooks.delete(id);
-  await db.pages.bulkDelete(pages.map((p) => p.id));
-  await purgeHistoryFor(pages.map((p) => p.id));
-  purgeOrphanFiles().catch(() => {});
-  const cur = currentPageId();
-  if (cur && pages.some((p) => p.id === cur)) navigate({ name: 'page', pageId: ensureJournal(isoDate()) }, { replace: true });
+  updateNotebook(id, { trashed: true });
+  pages.forEach((p) => putPage(p.id, { trashed: true, trashedAt: Date.now(), trashedWith: id }, { touch: false }));
+  leaveTrashed();
+  toast(`Moved “${nb.title}” to trash`, { action: { label: 'Undo', run: () => restoreNotebook(id) } });
+}
+
+/** Bring a notebook back with the pages that were trashed along with it (pages trashed earlier stay in the trash). */
+export function restoreNotebook(id: ID) {
+  if (!get().notebooks[id]?.trashed || !canWrite()) return;
+  updateNotebook(id, { trashed: undefined });
+  trashedPages().filter((p) => p.trashedWith === id)
+    .forEach((p) => putPage(p.id, { trashed: false, trashedAt: undefined, trashedWith: undefined }, { touch: false }));
 }
 
 // ------------------------------------------------------------------ pages
@@ -677,9 +714,49 @@ export function putPage(id: ID, patch: Partial<Page> | ((p: Page) => Partial<Pag
   const pp = typeof patch === 'function' ? patch(p) : patch;
   if (!lastSnapshot[id] && ('blocks' in pp || 'title' in pp || 'header' in pp)) baselineSnapshot(p);
   const np = { ...p, ...pp, updatedAt: opts.touch === false ? p.updatedAt : Date.now() };
+  // The title changes one keystroke at a time; links are rewritten once, when the rename is finished (commitRenames).
+  if (np.title !== p.title && !('renamedFrom' in pp)) {
+    np.renamedFrom = p.renamedFrom ?? p.title;
+    pendingRenames.add(id);
+  }
   set({ pages: { ...get().pages, [id]: np } });
   dirtyPages.add(id);
   scheduleFlush();
+}
+
+const pendingRenames = new Set<ID>();
+
+/** Finish pending renames: [[links]] and @Page.name references in other blocks follow the page to its new title. Blocks
+ *  that must not change (issued, sealed, signed) keep the old text, which still resolves through `aliases`. */
+export function commitRenames() {
+  if (!pendingRenames.size || get().tab !== 'writer') return;
+  for (const id of [...pendingRenames]) {
+    const p = get().pages[id];
+    const old = p?.renamedFrom;
+    if (!p || old === undefined) { pendingRenames.delete(id); continue; }
+    const to = p.title.trim();
+    if (!to && old.trim()) continue; // title cleared but nothing typed yet: the old name keeps working meanwhile
+    pendingRenames.delete(id);
+    if (!old.trim() || old.trim() === to) { putPage(id, { renamedFrom: undefined }, { touch: false }); continue; }
+    const others = vaultPages().filter((x) => x.id !== id);
+    const taken = (t: string) => others.some((x) => titleKey(x.title) === titleKey(t));
+    // Two pages with one title: a rewritten link could end up on the wrong one, so leave the text alone.
+    if (!taken(old) && !taken(to)) {
+      for (const q of vaultPages()) {
+        if (q.locked) continue;
+        let changed = false;
+        const blocks = q.blocks.map((b) => {
+          const nb = renameInBlock(b, get().pages[id], old, to, others);
+          if (nb === b || !canEditBlock(q, b)) return b;
+          changed = true;
+          return nb;
+        });
+        if (changed) putPage(q.id, { blocks }, { touch: false });
+      }
+    }
+    const aliases = [...new Set([...(p.aliases ?? []), old.trim()])].filter((a) => titleKey(a) !== titleKey(to)).slice(-20);
+    putPage(id, { renamedFrom: undefined, aliases: aliases.length ? aliases : undefined }, { touch: false });
+  }
 }
 
 export function updatePage(id: ID, patch: Partial<Page>) {
@@ -692,18 +769,48 @@ export function updatePage(id: ID, patch: Partial<Page>) {
   putPage(id, patch);
 }
 
-export function trashPage(id: ID) {
+export function trashPage(id: ID, message?: string) {
   const p = get().pages[id];
-  if (!p) return;
+  if (!p || !canWrite()) return;
   const kids = vaultPages().filter((x) => x.parentId === id);
-  putPage(id, { trashed: true });
-  kids.forEach((k) => putPage(k.id, { parentId: p.parentId }));
-  if (currentPageId() === id) goBackOrJournal();
-  toast(`Moved “${p.title || 'Untitled'}” to trash`, { action: { label: 'Undo', run: () => putPage(id, { trashed: false }) } });
+  putPage(id, { trashed: true, trashedAt: Date.now(), trashedKids: kids.length ? kids.map((k) => k.id) : undefined }, { touch: false });
+  kids.forEach((k) => putPage(k.id, { parentId: p.parentId }, { touch: false }));
+  leaveTrashed();
+  toast(message ?? `Moved “${p.title || 'Untitled'}” to trash`, { action: { label: 'Undo', run: () => restorePage(id) } });
+}
+
+/** Bring a page back to where it was: its notebook returns too if that was deleted, and its sub-pages are re-attached. */
+export function restorePage(id: ID) {
+  const p = get().pages[id];
+  if (!p?.trashed || !canWrite()) return;
+  if (get().notebooks[p.notebookId]?.trashed) updateNotebook(p.notebookId, { trashed: undefined });
+  const notebookId = get().notebooks[p.notebookId] ? p.notebookId : systemNotebook('scratch').id;
+  const parent = p.parentId ? get().pages[p.parentId] : undefined;
+  const parentId = parent && !parent.trashed && parent.notebookId === notebookId ? parent.id : null;
+  putPage(id, { trashed: false, trashedAt: undefined, trashedWith: undefined, trashedKids: undefined, notebookId, parentId }, { touch: false });
+  for (const kid of p.trashedKids ?? []) {
+    const k = get().pages[kid];
+    // Only sub-pages that are still where trashing left them; one the user has since moved stays put.
+    if (k && !k.trashed && k.notebookId === notebookId && (k.parentId ?? null) === (p.parentId ?? null)) putPage(kid, { parentId: id }, { touch: false });
+  }
+}
+
+/** Is this route still showing something that exists? */
+function routeAlive(r: Route) {
+  if (r.name === 'page') return !!get().pages[r.pageId] && !get().pages[r.pageId].trashed;
+  if ('notebookId' in r && r.notebookId) return !!get().notebooks[r.notebookId] && !get().notebooks[r.notebookId].trashed;
+  return true;
+}
+
+/** Step away from anything on screen that has just been trashed. */
+function leaveTrashed() {
+  const { split, route } = get().ui;
+  if (split?.kind === 'page' && !routeAlive({ name: 'page', pageId: split.pageId })) setUI({ split: null });
+  if (!routeAlive(route)) goBackOrJournal();
 }
 
 function goBackOrJournal() {
-  const prev = get().ui.back.filter((r) => r.name !== 'page' || (get().pages[r.pageId] && !get().pages[r.pageId].trashed)).at(-1);
+  const prev = get().ui.back.filter(routeAlive).at(-1);
   if (prev) setUI({ route: prev, back: [] });
   else navigate({ name: 'page', pageId: ensureJournal(isoDate()) }, { replace: true });
 }
@@ -759,7 +866,7 @@ export function saveCapture(blocks: Block[], title = '', place?: { lat: number; 
 
 // ------------------------------------------------------------------ status & revisions
 
-function lockedNotice(pageId: ID) {
+export function lockedNotice(pageId: ID) {
   const p = get().pages[pageId];
   if (p.sealed && !p.locked) {
     toast('This record is sealed. Add a dated addendum at the bottom instead.', { tone: 'warn' });
@@ -845,17 +952,20 @@ export function canEditPage(page: Page) {
 
 // ------------------------------------------------------------------ undo / redo (block operations)
 //
-// Text inside a block keeps the browser's own undo while it has focus. This stack covers everything else: inserting,
-// deleting, moving, duplicating, turning a block into another kind, data edits in tables/sketches, restores. Ctrl+Z
-// outside a text field (or the Undo command) steps back one entry; consecutive data edits to one block within a short
-// window are merged so an undo removes a whole gesture, not one keystroke.
+// One stack covers everything done to a page's blocks: typing, inserting, deleting, moving, duplicating, turning a block
+// into another kind, data edits in tables/sketches, restores. Text fields inside blocks use it too (editor/undo.ts):
+// their values are written by React, which the browser's own undo cannot follow. Consecutive edits to one block within a
+// short window are merged so an undo removes a whole gesture or phrase, not one keystroke.
 
-export interface UndoEntry { pageId: ID; before: Block[]; after: Block[]; label: string; at: number; blockId?: ID }
-const UNDO_MAX = 100;
+export interface UndoEntry { pageId: ID; before: Block[]; after: Block[]; label: string; at: number; start: number; blockId?: ID; /** no later edit merges into this entry */ closed?: boolean }
+const UNDO_MAX = 300;
 const COALESCE_MS = 1500;
+/** A run of typing without a pause still breaks into steps of about this length. */
+const COALESCE_SPAN_MS = 4000;
 const undoStack: UndoEntry[] = [];
 const redoStack: UndoEntry[] = [];
 let applyingHistory = false;
+let grouping = false;
 
 interface MutateOpts { touch?: boolean; /** false: do not record (bookkeeping writes); string: entry label */ undo?: string | false; /** merge with the previous entry for the same block */ coalesce?: boolean; blockId?: ID }
 
@@ -868,14 +978,37 @@ function mutateBlocks(pageId: ID, fn: (blocks: Block[]) => Block[], opts: Mutate
   if (applyingHistory || opts.undo === false || opts.touch === false || after === before) return;
   const label = opts.undo ?? 'Edit';
   const last = undoStack[undoStack.length - 1];
-  if (opts.coalesce && last && last.pageId === pageId && last.label === label && last.blockId === opts.blockId && Date.now() - last.at < COALESCE_MS) {
+  const now = Date.now();
+  if (opts.coalesce && last && !last.closed && now - last.start < COALESCE_SPAN_MS && last.pageId === pageId && last.label === label && last.blockId === opts.blockId && now - last.at < COALESCE_MS) {
     last.after = after;
-    last.at = Date.now();
+    last.at = now;
   } else {
-    undoStack.push({ pageId, before, after, label, at: Date.now(), blockId: opts.blockId });
-    if (undoStack.length > UNDO_MAX) undoStack.shift();
+    undoStack.push({ pageId, before, after, label, at: now, start: now, blockId: opts.blockId });
+    if (!grouping && undoStack.length > UNDO_MAX) undoStack.shift();
   }
   redoStack.length = 0;
+}
+
+/** The next edit starts a new undo step instead of merging with the last one. */
+export function breakUndo() {
+  const last = undoStack[undoStack.length - 1];
+  if (last) last.closed = true;
+}
+
+/** Run several block writes to one page as a single undo step. */
+export function groupUndo<T>(label: string, fn: () => T): T {
+  if (grouping) return fn();
+  breakUndo();
+  const mark = undoStack.length;
+  grouping = true;
+  try { return fn(); } finally {
+    grouping = false;
+    const made = undoStack.splice(mark);
+    if (made.length && made.every((e) => e.pageId === made[0].pageId)) {
+      undoStack.push({ ...made[0], after: made[made.length - 1].after, at: Date.now(), label, blockId: undefined, closed: true });
+    } else undoStack.push(...made);
+    while (undoStack.length > UNDO_MAX) undoStack.shift();
+  }
 }
 
 export const canUndo = () => undoStack.length > 0;
@@ -887,6 +1020,7 @@ function applyEntry(e: UndoEntry, blocks: Block[]): boolean {
   const p = get().pages[e.pageId];
   if (!p || p.trashed) { toast('That page no longer exists', { tone: 'warn' }); return false; }
   if (p.locked) { lockedNotice(e.pageId); return false; }
+  if (p.sealed && e.at <= p.sealed.at) { lockedNotice(e.pageId); return false; } // what was sealed stays as it was
   if (!canWrite()) return false;
   applyingHistory = true;
   try { putPage(e.pageId, { blocks }); } finally { applyingHistory = false; }
@@ -894,39 +1028,57 @@ function applyEntry(e: UndoEntry, blocks: Block[]): boolean {
   return true;
 }
 
-/** Step back one block operation (Ctrl+Z outside text). Returns the label that was undone, or null. */
-export function undo(): string | null {
-  const e = undoStack.pop();
-  if (!e) { toast('Nothing to undo'); return null; }
+interface StepOpts {
+  /** Only step through entries of this page (Ctrl+Z while writing must not jump to another page). */
+  pageId?: ID;
+  /** No toast: the change is visible at the caret. */
+  quiet?: boolean;
+}
+
+/** Take the newest entry off a stack. Entries hold one page's blocks, so each page's steps can be taken on their own. */
+function takeEntry(stack: UndoEntry[], pageId?: ID): UndoEntry | undefined {
+  if (!pageId) return stack.pop();
+  for (let i = stack.length - 1; i >= 0; i--) if (stack[i].pageId === pageId) return stack.splice(i, 1)[0];
+  return undefined;
+}
+
+/** Step back one entry. Returns the label that was undone, or null. */
+export function undo(opts: StepOpts = {}): string | null {
+  const e = takeEntry(undoStack, opts.pageId);
+  if (!e) { if (!opts.quiet) toast('Nothing to undo'); return null; }
   if (!applyEntry(e, e.before)) { undoStack.push(e); return null; }
+  e.closed = true;
   redoStack.push(e);
-  toast(`Undid: ${e.label}`, { action: { label: 'Redo', run: () => { redo(); } } });
+  if (!opts.quiet) toast(`Undid: ${e.label}`, { action: { label: 'Redo', run: () => { redo(); } } });
   return e.label;
 }
 
-/** Re-apply the last undone block operation (Ctrl+Shift+Z / Ctrl+Y). */
-export function redo(): string | null {
-  const e = redoStack.pop();
-  if (!e) { toast('Nothing to redo'); return null; }
+/** Re-apply the last undone entry (Ctrl+Shift+Z / Ctrl+Y). */
+export function redo(opts: StepOpts = {}): string | null {
+  const e = takeEntry(redoStack, opts.pageId);
+  if (!e) { if (!opts.quiet) toast('Nothing to redo'); return null; }
   if (!applyEntry(e, e.after)) { redoStack.push(e); return null; }
   undoStack.push(e);
-  toast(`Redid: ${e.label}`);
+  if (!opts.quiet) toast(`Redid: ${e.label}`);
   return e.label;
 }
 
 /** Test/debug hook: clear both stacks. */
 export function clearHistoryStacks() { undoStack.length = 0; redoStack.length = 0; }
 
+/** Sealed pages accept only dated addenda at the bottom: blocks added after the seal are preceded by an addendum stamp
+ *  unless one was added in the last half hour (several blocks make up one addendum). */
+function addendumStamp(p: Page): Block[] {
+  const recent = p.blocks.some((x) => x.type === 'stamp' && x.data?.kind === 'addendum' && x.createdAt >= p.sealed!.at && Date.now() - x.createdAt < 30 * 60_000);
+  return recent ? [] : [makeBlock('stamp', { kind: 'addendum', at: Date.now(), by: settings().author })];
+}
+
 export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, data?: any, opts: { focus?: boolean; before?: boolean } = {}): ID {
   const p = get().pages[pageId];
   const b = makeBlock(type, data);
   if (p.locked) { lockedNotice(pageId); return ''; }
   if (p.sealed) {
-    // Sealed pages accept only dated addenda at the bottom: a block added after the seal is preceded by an addendum
-    // stamp unless one was added in the last half hour (several blocks make up one addendum).
-    const isAddendum = type === 'stamp' && data?.kind === 'addendum';
-    const recent = p.blocks.some((x) => x.type === 'stamp' && x.data?.kind === 'addendum' && x.createdAt >= p.sealed!.at && Date.now() - x.createdAt < 30 * 60_000);
-    const stamp = isAddendum || recent ? [] : [makeBlock('stamp', { kind: 'addendum', at: Date.now(), by: settings().author })];
+    const stamp = type === 'stamp' && data?.kind === 'addendum' ? [] : addendumStamp(p);
     mutateBlocks(pageId, (bs) => [...bs, ...stamp, b], { undo: 'Add block' });
   } else {
     const i = afterId ? p.blocks.findIndex((x) => x.id === afterId) : -1;
@@ -946,6 +1098,10 @@ export function insertBlock(pageId: ID, afterId: ID | null, type: BlockType, dat
 export function insertBlocks(pageId: ID, afterId: ID | null, blocks: Block[]) {
   const p = get().pages[pageId];
   if (p.locked) { lockedNotice(pageId); return; }
+  if (p.sealed) {
+    mutateBlocks(pageId, (bs) => [...bs, ...addendumStamp(p), ...blocks], { undo: blocks.length === 1 ? 'Add block' : 'Add blocks' });
+    return;
+  }
   const sig = signatureIndex(p);
   if (sig >= 0) {
     const i = afterId ? p.blocks.findIndex((x) => x.id === afterId) : p.blocks.length - 1;
@@ -957,6 +1113,17 @@ export function insertBlocks(pageId: ID, afterId: ID | null, blocks: Block[]) {
     out.splice(i + 1, 0, ...blocks);
     return out;
   }, { undo: blocks.length === 1 ? 'Add block' : 'Add blocks' });
+}
+
+/** Replace a page's blocks in one undo step. Callers check canEditBlock for the blocks they touch. */
+export function rewriteBlocks(pageId: ID, label: string, fn: (blocks: Block[]) => Block[]): boolean {
+  const p = get().pages[pageId];
+  if (!p || !canWrite()) return false;
+  if (p.locked) { lockedNotice(pageId); return false; }
+  breakUndo();
+  mutateBlocks(pageId, fn, { undo: label });
+  breakUndo();
+  return true;
 }
 
 /** Update a block's data (shallow merge or functional). Marks it changed for revision tracking. */
@@ -1054,7 +1221,7 @@ export function restoreBlocks(pageId: ID, blocks: Block[], title?: string) {
   if (p.locked) { lockedNotice(pageId); return; }
   snapshotNow(pageId).then(() => {
     mutateBlocks(pageId, () => structuredClone(blocks), { undo: 'Restore from history' });
-    if (title != null) putPage(pageId, { title });
+    if (title != null) { putPage(pageId, { title }); commitRenames(); }
     toast('Restored. The previous state is kept in History.');
   });
 }

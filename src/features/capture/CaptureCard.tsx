@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { downscaleImage } from '../../util/image';
+import { filesToBlocks } from '../../util/files';
 import { createPortal } from 'react-dom';
 import {
   Camera, ImagePlus, Mic, Square, Play, PenLine, MapPin, X, Check, Undo2, Trash2, Zap, Loader2, CameraOff, SwitchCamera, GripVertical
@@ -28,26 +29,10 @@ async function fileShare(p: SharePayload) {
   const blocks: Block[] = [];
   if (text) for (const para of text.split(/\n{2,}/)) if (para.trim()) blocks.push(makeBlock('text', { text: para.trim(), variant: 'p' }));
   if (url && !text.includes(url)) blocks.push(makeBlock('text', { text: url, variant: 'p' }));
-  const imageIds: string[] = [];
-  let n = 0;
-  for (const f of p.files ?? []) {
-    try {
-      const type = f.type || f.blob.type || '';
-      if (type.startsWith('image/')) {
-        const small = await downscaleImage(new File([f.blob], f.name, { type }));
-        imageIds.push(await putFile(small, (small as File).name || f.name));
-      } else if (type.startsWith('audio/')) {
-        const id = await putFile(f.blob, f.name);
-        blocks.push(makeBlock('audio', { fileId: id, caption: f.name, markers: [] }));
-      } else {
-        const id = await putFile(f.blob, f.name);
-        blocks.push(makeBlock('file', { fileId: id, name: f.name, size: f.blob.size, mime: type, addedAt: Date.now() }));
-      }
-      n++;
-    } catch { /* storage error already toasted by putFile */ }
-  }
-  // Photos shared together stay in one card, in order (spec §6.5: bursts).
-  if (imageIds.length) blocks.unshift(makeBlock('image', { fileId: imageIds[0], fileIds: imageIds, caption: '', annotations: [] }));
+  const { blocks: media, stored: n } = await filesToBlocks(p.files ?? []);
+  // Photos lead the card, as they did in the app they came from; other files follow the text.
+  blocks.unshift(...media.filter((b) => b.type === 'image'));
+  blocks.push(...media.filter((b) => b.type !== 'image'));
   if (!blocks.length && !title) return;
   if (!blocks.length) blocks.push(makeBlock('text', { text: '', variant: 'p' }));
   saveCapture(blocks, title);

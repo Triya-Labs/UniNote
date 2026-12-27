@@ -17,6 +17,7 @@ import { chemToUnicode } from '../../blocks/data/chem';
 import { CALLOUTS } from '../../blocks/core/misc';
 import { pageReferences, citationText, refListTitle } from '../print/references';
 import { kindName } from '../../kinds';
+import { htmlToMarkdown } from './htmlmd';
 import {
   useStore, getFile, putFile, createPage, putPage, settings, vaultNotebooks, systemNotebook, currentPageId, toast, findBlock, statusLabel
 } from '../../store';
@@ -492,84 +493,6 @@ async function loadMammoth(): Promise<any> {
 
 const IMG_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/webp': 'webp', 'image/tiff': 'tiff', 'image/svg+xml': 'svg', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf' };
 
-const mdEscapeCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim();
-
-/** Inline HTML → Markdown inline markup. */
-function inlineMd(node: Node): string {
-  if (node.nodeType === 3) return (node.textContent ?? '').replace(/\s+/g, ' ');
-  if (node.nodeType !== 1) return '';
-  const el = node as Element;
-  const inner = () => Array.from(el.childNodes).map(inlineMd).join('');
-  switch (el.tagName.toLowerCase()) {
-    case 'strong': case 'b': { const t = inner(); return t.trim() ? `**${t.trim()}**` + (t.endsWith(' ') ? ' ' : '') : t; }
-    case 'em': case 'i': { const t = inner(); return t.trim() ? `*${t.trim()}*` + (t.endsWith(' ') ? ' ' : '') : t; }
-    case 'code': return '`' + (el.textContent ?? '') + '`';
-    case 'del': case 's': case 'strike': { const t = inner(); return t.trim() ? `~~${t.trim()}~~` : t; }
-    case 'br': return ' ';
-    case 'img': { const src = el.getAttribute('src') ?? ''; return src ? `![${el.getAttribute('alt') ?? ''}](${src})` : ''; }
-    case 'a': { const href = el.getAttribute('href') ?? ''; const t = inner(); return href && !href.startsWith('#') ? `[${t || href}](${href})` : t; }
-    case 'sup': return `^${inner()}`;
-    case 'sub': return `_${inner()}`;
-    default: return inner();
-  }
-}
-
-/** A list (nested lists indent by two spaces, which the Markdown importer reads as one indent level). */
-function listMd(el: Element, out: string[], depth: number) {
-  const ordered = el.tagName.toLowerCase() === 'ol';
-  let i = 0;
-  for (const li of Array.from(el.children)) {
-    if (li.tagName.toLowerCase() !== 'li') continue;
-    const nested = Array.from(li.children).filter((c) => /^(ul|ol)$/i.test(c.tagName));
-    const own = Array.from(li.childNodes).filter((c) => !nested.includes(c as Element)).map(inlineMd).join('').trim();
-    out.push(`${'  '.repeat(depth)}${ordered ? `${++i}.` : '-'} ${own}\n`);
-    for (const sub of nested) listMd(sub, out, depth + 1);
-  }
-  if (!depth) out.push('\n');
-}
-
-/** Block-level HTML (what mammoth emits) → Markdown. Tables become pipe tables; images stay on their own line. */
-function blocksMd(parent: Node, out: string[], depth = 0) {
-  for (const node of Array.from(parent.childNodes)) {
-    if (node.nodeType === 3) { const t = (node.textContent ?? '').trim(); if (t) out.push(t + '\n\n'); continue; }
-    if (node.nodeType !== 1) continue;
-    const el = node as Element;
-    const tag = el.tagName.toLowerCase();
-    const hm = /^h([1-6])$/.exec(tag);
-    if (hm) { out.push('#'.repeat(Number(hm[1])) + ' ' + inlineMd(el).trim() + '\n\n'); continue; }
-    switch (tag) {
-      case 'p': {
-        const imgs = Array.from(el.querySelectorAll('img'));
-        const text = inlineMd(el).trim();
-        // A paragraph that is only images: one image per line so each becomes an image block.
-        if (imgs.length && !text.replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim()) { for (const im of imgs) out.push(inlineMd(im) + '\n\n'); }
-        else if (text) out.push(text + '\n\n');
-        break;
-      }
-      case 'ul': case 'ol': listMd(el, out, depth); break;
-      case 'table': {
-        const rows = Array.from(el.querySelectorAll('tr')).filter((tr) => tr.closest('table') === el);
-        if (!rows.length) break;
-        const cells = (tr: Element) => Array.from(tr.children).filter((c) => /^(td|th)$/i.test(c.tagName)).map((c) => mdEscapeCell(Array.from(c.childNodes).map((x) => (x.nodeType === 1 && /^(p|div|h[1-6])$/i.test((x as Element).tagName) ? inlineMd(x) + ' ' : inlineMd(x))).join('')));
-        const matrix = rows.map(cells);
-        const width = Math.max(...matrix.map((r) => r.length));
-        const pad = (r: string[]) => [...r, ...Array(width - r.length).fill('')];
-        const [head, ...body] = matrix.map(pad);
-        out.push(`| ${head.map((c) => c || ' ').join(' | ')} |\n| ${head.map(() => '---').join(' | ')} |\n`);
-        for (const r of body) out.push(`| ${r.map((c) => c || ' ').join(' | ')} |\n`);
-        out.push('\n');
-        break;
-      }
-      case 'pre': out.push('```\n' + (el.textContent ?? '').replace(/\n$/, '') + '\n```\n\n'); break;
-      case 'blockquote': { const inner: string[] = []; blocksMd(el, inner); out.push(inner.join('').trim().split('\n').map((l) => '> ' + l).join('\n') + '\n\n'); break; }
-      case 'hr': out.push('---\n\n'); break;
-      case 'img': out.push(inlineMd(el) + '\n\n'); break;
-      case 'div': case 'section': case 'article': case 'body': blocksMd(el, out, depth); break;
-      default: { const t = inlineMd(el).trim(); if (t) out.push(t + '\n\n'); }
-    }
-  }
-}
-
 /** Pure conversion: a .docx blob → Markdown plus the images it embeds (named `attachments/<n>.<ext>`). */
 export async function docxToMarkdown(file: Blob): Promise<{ markdown: string; images: { name: string; blob: Blob }[] }> {
   const mammoth = await loadMammoth();
@@ -585,9 +508,7 @@ export async function docxToMarkdown(file: Blob): Promise<{ markdown: string; im
   const arrayBuffer = await blobToArrayBuffer(file);
   const res = await mammoth.convertToHtml({ arrayBuffer }, { convertImage, ignoreEmptyParagraphs: true });
   const doc = new DOMParser().parseFromString(`<!doctype html><body>${res.value}</body>`, 'text/html');
-  const out: string[] = [];
-  blocksMd(doc.body, out);
-  const markdown = out.join('').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  const markdown = htmlToMarkdown(doc.body);
   return { markdown, images };
 }
 

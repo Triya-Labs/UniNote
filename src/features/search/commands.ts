@@ -2,7 +2,7 @@
 import {
   FilePlus2, FolderPlus, CalendarDays, Zap, Library, ClipboardList, ListTodo, Settings, Palette, Sun, Moon, HardHat,
   PanelLeft, PanelRight, Printer, FileDown, Archive, Keyboard, GitBranch, Lock, Inbox, CalendarRange, Pin, PenTool,
-  Ruler, KeyRound, type LucideIcon, Undo2, Redo2 } from 'lucide-react';
+  Ruler, KeyRound, type LucideIcon, Undo2, Redo2, Trash2 } from 'lucide-react';
 import {
   useStore, setUI, navigate, openJournal, currentPageId, vaultNotebooks, systemNotebook, createNotebook, settings,
   updateSettings, startNewRevision, sealPage, putPage, toast, ensureJournal, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../../store';
@@ -54,6 +54,7 @@ export function getCommands(): Command[] {
     { id: 'library', title: 'Open Library', sub: 'Standards, papers, datasheets', icon: Library, keywords: 'sources references bibliography', run: () => navigate({ name: 'library' }) },
     { id: 'registers', title: 'Registers', sub: 'Assumptions, questions, decisions, warnings, to verify', icon: ClipboardList, keywords: 'assumption decision question warning verify', run: () => navigate({ name: 'register', notebookId: page && !useStore.getState().notebooks[page.notebookId]?.system ? page.notebookId : undefined }) },
     { id: 'actions', title: 'Actions', sub: 'Checklist items with owner or due date', icon: ListTodo, keywords: 'todo tasks due owner', run: () => navigate({ name: 'actions' }) },
+    { id: 'trash', title: 'Open Trash', sub: 'Restore deleted pages and notebooks', icon: Trash2, keywords: 'deleted recover restore bin undelete', run: () => navigate({ name: 'trash' }) },
     { id: 'settings', title: 'Settings', icon: Settings, keywords: 'preferences options backup storage', run: () => navigate({ name: 'settings' }) },
     { id: 'undo', title: canUndo() ? `Undo: ${undoLabel()}` : 'Undo (nothing to undo)', sub: 'Block changes: insert, delete, move, turn into, table edits', icon: Undo2, kbd: 'Ctrl Z', keywords: 'revert back history', run: () => { undo(); } },
     { id: 'redo', title: canRedo() ? `Redo: ${redoLabel()}` : 'Redo (nothing to redo)', icon: Redo2, kbd: 'Ctrl Shift Z', keywords: 'again forward', run: () => { redo(); } },

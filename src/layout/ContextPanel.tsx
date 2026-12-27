@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { ListTree, Hash, BookMarked, Link2, History, MessageSquare, X, Check, CornerDownRight, Send } from 'lucide-react';
 import type { ContextTab } from '../store';
-import { useStore, setUI, currentPageId, openPage, addComment, updateComment } from '../store';
+import { useStore, setUI, currentPageId, openPage, addComment, updateComment, findPageByTitle } from '../store';
+import { formerTitles, titleKey } from '../util/titles';
 import type { Block, ID, Page } from '../types';
 import { inlineToText, extractLinks } from '../editor/inline';
 import { QuantitiesTab } from '../calc/QuantitiesTab';
@@ -91,7 +92,7 @@ function linkFacts(b: Block): LinkFacts {
   const raw = JSON.stringify(b.data);
   const links = extractLinks(raw.replace(/\\n/g, ' '));
   f = {
-    id: b.id, block: b, links, linksL: links.map((l) => l.toLowerCase()),
+    id: b.id, block: b, links, linksL: links.map(titleKey),
     refs: [...raw.matchAll(/\(\(([a-z0-9]+)\)\)/g)].map((m) => m[1]),
     mirror: b.type === 'mirror' ? b.data.pageId : undefined,
     calc: b.type === 'calc' ? raw.toLowerCase() : undefined
@@ -117,25 +118,24 @@ function pageLinks(p: Page): PageLinks {
 function Links({ page }: { page: Page }) {
   const pages = useStore((s) => s.pages);
   const vaultId = useStore((s) => s.vaultId);
-  const { incoming, outgoing, byTitle } = useMemo(() => {
-    const title = page.title.trim().toLowerCase();
+  const { incoming, outgoing } = useMemo(() => {
+    const titles = [page.title, ...formerTitles(page)].map(titleKey).filter(Boolean);
+    const calcTitles = [page.title, ...formerTitles(page)].map((t) => t.trim().toLowerCase()).filter(Boolean);
     const blockIds = new Set(page.blocks.map((b) => b.id));
     const incoming: { page: Page; blockId: string; text: string }[] = [];
-    const byTitle = new Map<string, Page>();
     for (const p of Object.values(pages)) {
       if (p.trashed || p.vaultId !== vaultId) continue;
-      if (!byTitle.has(p.title.toLowerCase())) byTitle.set(p.title.toLowerCase(), p);
       if (p.id === page.id) continue;
       for (const f of pageLinks(p).blocks) {
-        const hitsTitle = !!title && f.linksL.includes(title);
+        const hitsTitle = titles.some((t) => f.linksL.includes(t));
         const hitsBlock = f.refs.some((id) => blockIds.has(id));
         const hitsMirror = f.mirror === page.id;
-        const hitsCalc = !!f.calc && !!title && f.calc.includes('@' + title + '.');
+        const hitsCalc = !!f.calc && calcTitles.some((t) => f.calc!.includes('@' + t + '.'));
         if (hitsTitle || hitsBlock || hitsMirror || hitsCalc) incoming.push({ page: p, blockId: f.id, text: blockToText(f.block).slice(0, 140) });
       }
     }
     const outgoing = [...new Set(page.blocks.flatMap((b) => linkFacts(b).links))];
-    return { incoming, outgoing, byTitle };
+    return { incoming, outgoing };
   }, [page, pages, vaultId]);
   return (
     <div className="links-tab">
@@ -149,7 +149,7 @@ function Links({ page }: { page: Page }) {
       ))}
       <div className="ctx-section-head" style={{ marginTop: 18 }}>Links to <span className="badge muted">{outgoing.length}</span></div>
       {outgoing.map((t) => {
-        const p = byTitle.get(t.toLowerCase());
+        const p = findPageByTitle(t);
         return (
           <button key={t} className="link-card" disabled={!p} onClick={() => p && openPage(p.id)}>
             <div className="lc-title">{t}</div>

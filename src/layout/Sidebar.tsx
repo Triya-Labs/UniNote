@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import type { ID, Notebook, Page } from '../types';
 import {
-  useStore, vaultNotebooks, navigate, openJournal, setUI, createNotebook,
+  useStore, vaultNotebooks, vaultPages, navigate, openJournal, setUI, createNotebook,
   updateNotebook, deleteNotebook, movePage, trashPage, switchVault, createVault, deleteView, currentPageId, type AppState
 } from '../store';
 import { kindIcon } from '../kinds';
@@ -85,6 +85,7 @@ export function Sidebar() {
   const curId = useStore(currentPageId);
   const onJournal = useStore((s) => { const id = currentPageId(s); return !!id && s.pages[id]?.kind === 'journal'; });
   const sourceCount = useStore((s) => { let n = 0; for (const x of Object.values(s.sources)) if (x.vaultId === s.vaultId) n++; return n; });
+  const trashCount = useStore((s) => { let n = 0; for (const p of Object.values(s.pages)) if (p.trashed && p.vaultId === s.vaultId) n++; for (const x of Object.values(s.notebooks)) if (x.trashed && x.vaultId === s.vaultId) n++; return n; });
   const views = useStore((s) => s.views);
   const [showRecent, setShowRecent] = useState(true);
 
@@ -148,6 +149,12 @@ export function Sidebar() {
           <button className={'sb-item' + (routeName === 'actions' ? ' active' : '')} onClick={() => navigate({ name: 'actions' })}>
             <ListTodo size={16} /> <span className="grow">Actions</span>
           </button>
+          {(trashCount > 0 || routeName === 'trash') && (
+            <button className={'sb-item' + (routeName === 'trash' ? ' active' : '')} onClick={() => navigate({ name: 'trash' })}>
+              <Trash2 size={16} /> <span className="grow">Trash</span>
+              <span className="xs muted tnum">{trashCount}</span>
+            </button>
+          )}
         </div>
 
         {views.length > 0 && (
@@ -265,7 +272,9 @@ const NotebookNode = memo(function NotebookNode({ nb, curId }: { nb: Notebook; c
     '-',
     {
       label: 'Delete notebook', icon: Trash2, danger: true, onSelect: async () => {
-        if (await confirmDialog({ title: `Delete “${nb.title}”?`, message: `This deletes the notebook and its ${pages.length} top-level page(s) from this device. Export first if you may need them.`, confirm: 'Delete', danger: true })) deleteNotebook(nb.id);
+        const n = vaultPages().filter((p) => p.notebookId === nb.id).length;
+        const what = n ? `The notebook and ${n === 1 ? 'its page' : `its ${n} pages`} move` : 'The notebook moves';
+        if (await confirmDialog({ title: `Delete “${nb.title}”?`, message: `${what} to the trash. You can bring it back from there until you empty the trash.`, confirm: 'Move to trash', danger: true })) deleteNotebook(nb.id);
       }
     }
   ];

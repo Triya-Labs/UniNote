@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import type { Page, PaperStyle, StatusState, PropertyDef } from '../types';
 import {
-  useStore, updatePage, putPage, setStatus, startNewRevision, statusLabel, nextRev, sealPage, trashPage, duplicatePage,
+  useStore, updatePage, commitRenames, putPage, setStatus, startNewRevision, statusLabel, nextRev, sealPage, trashPage, duplicatePage,
   saveCustomKind, setUI, canEditPage, insertBlock, settings, vaultNotebooks, movePage, toast, navigate
 } from '../store';
 import { evaluatePage } from '../calc/engine';
@@ -207,6 +207,7 @@ const PageHead = memo(function PageHead({ page, embedded }: { page: Page; embedd
         readOnly={!editable || page.kind === 'journal'}
         placeholder={page.kind === 'capture' ? 'Untitled capture' : 'Untitled'}
         onChange={(e) => updatePage(page.id, { title: e.target.value.replace(/\n/g, '') })}
+        onBlur={commitRenames}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || (e.key === 'ArrowDown')) {
             e.preventDefault();

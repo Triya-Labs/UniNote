@@ -221,7 +221,7 @@ export function parseQuery(raw: string, state: SearchState, decimal: '.' | ',' =
   };
   if (q.commandsOnly) return q;
   const toks = tokenize(raw);
-  const nbs = Object.values(state.notebooks).filter((n) => n.vaultId === state.vaultId);
+  const nbs = Object.values(state.notebooks).filter((n) => n.vaultId === state.vaultId && !n.trashed);
   const srcs = Object.values(state.sources).filter((s) => s.vaultId === state.vaultId);
   const kinds = kindList(state);
 
