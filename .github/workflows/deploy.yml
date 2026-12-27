@@ -1,0 +1,40 @@
+name: Deploy to production
+
+# Pushing a tag such as v1.0.0 publishes that commit to https://uninote.openengtools.com (Cloudflare Workers).
+# Needs the repository secret CLOUDFLARE_API_TOKEN; setup is described in docs/DEPLOY.md.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# One release at a time; a deploy that has started is never cut off halfway.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://uninote.openengtools.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Wrangler runs `npm run build` itself (see wrangler.jsonc), with BASE unset so the app is served from "/".
+      - uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # The account that owns the "uninote" Worker. An account ID is an identifier, not a credential.
+          accountId: 4f83442071f86f0cfad489409c0cbf3e
+          wranglerVersion: '4.177.0'
+          command: deploy --domain uninote.openengtools.com
