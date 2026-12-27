@@ -1,18 +1,19 @@
 import { memo, useState } from 'react';
 import {
   ChevronRight, ChevronLeft, Plus, Inbox, CalendarDays, Library, Search, Pin, Clock, MoreHorizontal, ClipboardList,
-  ListTodo, Bookmark, Settings, Download, ChevronsUpDown, FolderPlus, Trash2, Pencil, FilePlus2, Check, X, PanelLeftClose
+  ListTodo, Bookmark, Settings, Download, ChevronsUpDown, FolderPlus, Trash2, Pencil, FilePlus2, Check, X, PanelLeftClose, GalleryVerticalEnd, Sparkles
 } from 'lucide-react';
 import type { ID, Notebook, Page } from '../types';
 import {
   useStore, vaultNotebooks, vaultPages, navigate, openJournal, setUI, createNotebook,
-  updateNotebook, deleteNotebook, movePage, trashPage, switchVault, createVault, deleteView, currentPageId, type AppState
+  updateNotebook, deleteNotebook, movePage, trashPage, switchVault, createVault, deleteView, currentPageId, useSettings, type AppState
 } from '../store';
 import { kindIcon } from '../kinds';
 import { exportNotebook, exportNotebookHtml } from '../features/export';
 import { useShallow } from 'zustand/react/shallow';
 import { Menu, type MenuEntry } from '../ui/Popover';
 import { ask, confirmDialog } from '../ui/Dialogs';
+import { hasSample, removeSample } from '../sample';
 import { isoDate, addDays, parseIso } from '../util/dates';
 
 const EMOJIS = ['📘', '📗', '📙', '📕', '🛠️', '⚙️', '🔬', '🧪', '⚡', '🏗️', '🔌', '💻', '📐', '🧭', '🚀', '🌊', '🔥', '🎓'];
@@ -75,6 +76,13 @@ function treeIndex(s: AppState): TreeIndex {
 const useChildren = (notebookId: ID, parentId: ID | null) =>
   useStore((s) => treeIndex(s).children.get(childKey(notebookId, parentId)) ?? EMPTY);
 
+/** Whether sample notes are left, asked again only when the pages or notebooks change. */
+let sampleKey: { pages: unknown; notebooks: unknown; has: boolean } = { pages: null, notebooks: null, has: false };
+function sampleIn(s: AppState): boolean {
+  if (sampleKey.pages !== s.pages || sampleKey.notebooks !== s.notebooks) sampleKey = { pages: s.pages, notebooks: s.notebooks, has: hasSample(s) };
+  return sampleKey.has;
+}
+
 export function Sidebar() {
   const sidebarOpen = useStore((s) => s.ui.sidebarOpen);
   const routeName = useStore((s) => s.ui.route.name);
@@ -87,6 +95,12 @@ export function Sidebar() {
   const sourceCount = useStore((s) => { let n = 0; for (const x of Object.values(s.sources)) if (x.vaultId === s.vaultId) n++; return n; });
   const trashCount = useStore((s) => { let n = 0; for (const p of Object.values(s.pages)) if (p.trashed && p.vaultId === s.vaultId) n++; for (const x of Object.values(s.notebooks)) if (x.trashed && x.vaultId === s.vaultId) n++; return n; });
   const views = useStore((s) => s.views);
+  const sample = useStore((s) => sampleIn(s));
+  const today = isoDate();
+  const due = useStore((s) => { let n = 0; for (const c of Object.values(s.cards)) if (c.vaultId === s.vaultId && c.due <= today) n++; return n; });
+  const student = useSettings().useCase === 'student';
+  const hasCards = useStore((s) => Object.values(s.cards).some((c) => c.vaultId === s.vaultId));
+  const showStudy = student || hasCards || routeName === 'study';
   const [showRecent, setShowRecent] = useState(true);
 
   return (
@@ -136,6 +150,7 @@ export function Sidebar() {
           </div>
           {notebooks.map((nb) => <NotebookNode key={nb.id} nb={nb} curId={curId} />)}
           {!notebooks.length && <div className="xs muted" style={{ padding: '4px 12px' }}>No notebooks yet.</div>}
+          {sample && <button className="sb-item xs muted sb-sample" onClick={() => { void removeSample(); }}><Sparkles size={13} /> <span className="grow">Remove sample notes</span></button>}
         </div>
 
         <div className="sb-group">
@@ -149,6 +164,12 @@ export function Sidebar() {
           <button className={'sb-item' + (routeName === 'actions' ? ' active' : '')} onClick={() => navigate({ name: 'actions' })}>
             <ListTodo size={16} /> <span className="grow">Actions</span>
           </button>
+          {showStudy && (
+            <button className={'sb-item' + (routeName === 'study' ? ' active' : '')} onClick={() => navigate({ name: 'study' })}>
+              <GalleryVerticalEnd size={16} /> <span className="grow">Review</span>
+              {due > 0 && <span className="badge amber tnum">{due}</span>}
+            </button>
+          )}
           {(trashCount > 0 || routeName === 'trash') && (
             <button className={'sb-item' + (routeName === 'trash' ? ' active' : '')} onClick={() => navigate({ name: 'trash' })}>
               <Trash2 size={16} /> <span className="grow">Trash</span>

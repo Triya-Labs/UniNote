@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, Square, Play, Pause, Flag, X, RotateCcw, Download, MicOff } from 'lucide-react';
 import type { BlockProps } from '../../editor/types';
 import type { AudioData } from '../../types';
-import { putFile, fileUrl, getFile, toast } from '../../store';
+import { fileUrl, getFile, toast } from '../../store';
 import { RichText } from '../../editor/RichText';
 import { confirmDialog } from '../../ui/Dialogs';
 import { download } from '../../util/misc';
-import { startRecording, canRecord, micErrorMessage, resamplePeaks, fmtTime, type Recording } from './recorder';
+import { canRecord, micErrorMessage, resamplePeaks, fmtTime } from './recorder';
+import { useRecording, beginRecording, finishRecording, markRecording, onPlayAt } from './session';
 import './media.css';
 
 const SPEEDS = [1, 1.5, 2];
@@ -31,7 +32,7 @@ export function AudioBlock({ block, page, editable, update, focus, clearFocus, c
       ) : d.fileId ? (
         <Player block={block} page={page} editable={editable} update={update} focus={null} clearFocus={clearFocus} ctx={ctx} />
       ) : editable && !ctx.embedded && !ctx.print ? (
-        <Recorder onDone={(r) => update(r)} />
+        <Recorder pageId={page.id} blockId={block.id} />
       ) : (
         <div className="au-empty muted small"><MicOff size={16} /> No recording</div>
       )}
@@ -53,16 +54,15 @@ export function AudioBlock({ block, page, editable, update, focus, clearFocus, c
 
 // ------------------------------------------------------------------ recorder
 
-function Recorder({ onDone }: { onDone: (patch: Partial<AudioData>) => void }) {
-  const [rec, setRec] = useState<Recording | null>(null);
+function Recorder({ pageId, blockId }: { pageId: string; blockId: string }) {
+  const active = useRecording((s) => s.active);
+  const mine = active?.blockId === blockId;
+  const rec = mine ? active.rec : null;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [t, setT] = useState(0);
   const [levels, setLevels] = useState<number[]>([]);
-  const [marks, setMarks] = useState<number[]>([]);
-  const recRef = useRef<Recording | null>(null);
-
-  useEffect(() => () => recRef.current?.cancel(), []);
+  const marks = mine ? active.marks : [];
 
   useEffect(() => {
     if (!rec) return;
@@ -79,46 +79,29 @@ function Recorder({ onDone }: { onDone: (patch: Partial<AudioData>) => void }) {
   const start = async () => {
     setErr(null); setBusy(true);
     try {
-      const r = await startRecording();
-      recRef.current = r;
-      setMarks([]); setLevels([]);
-      setRec(r);
+      setLevels([]);
+      await beginRecording(pageId, blockId);
     } catch (e) {
       setErr(micErrorMessage(e));
     } finally { setBusy(false); }
   };
-  // Markers live in a ref too: the Esc handler below captures `stop` from an earlier render.
-  const marksRef = useRef<number[]>([]);
-  const mark = () => { if (recRef.current) { const t = recRef.current.mark(); marksRef.current = [...marksRef.current, t]; setMarks(marksRef.current); } };
   const stop = async () => {
-    const r = recRef.current;
-    if (!r) return;
     setBusy(true);
-    try {
-      const res = await r.stop();
-      recRef.current = null;
-      setRec(null);
-      const ext = res.blob.type.includes('mp4') ? 'm4a' : res.blob.type.includes('ogg') ? 'ogg' : 'webm';
-      const fileId = await putFile(res.blob, `voice-memo-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`);
-      onDone({ fileId, duration: res.duration, peaks: res.peaks, markers: marksRef.current.map((m, i) => ({ t: m, label: `Mark ${i + 1}` })), recordedAt: Date.now() });
-      marksRef.current = [];
-    } catch (e: any) {
-      setErr('Recording failed: ' + (e?.message ?? e));
-    } finally { setBusy(false); }
+    try { await finishRecording(); } finally { setBusy(false); }
   };
 
-  // M drops a marker, Space / Enter stops — while this recorder has focus or is recording.
+  // M drops a marker, Esc stops, unless the key belongs to a text field.
   useEffect(() => {
     if (!rec) return;
     const key = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable="true"]');
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === 'm' || e.key === 'M') { e.preventDefault(); e.stopPropagation(); mark(); }
-      if (e.key === 'Escape') { e.preventDefault(); stop(); }
+      if (e.key === 'm' || e.key === 'M') { e.preventDefault(); e.stopPropagation(); markRecording(); }
+      if (e.key === 'Escape' && (e.target as HTMLElement)?.closest?.('.au')) { e.preventDefault(); void stop(); }
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  }, [rec]);
+  }, [rec]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!canRecord()) {
     return <div className="au-empty muted small"><MicOff size={16} /> This browser cannot record audio.</div>;
@@ -130,7 +113,7 @@ function Recorder({ onDone }: { onDone: (patch: Partial<AudioData>) => void }) {
       <button
         className="au-main-btn au-rec-btn"
         onClick={recording ? stop : start}
-        disabled={busy}
+        disabled={busy || (!!active && !mine)}
         aria-label={recording ? 'Stop recording' : 'Record a voice memo'}
         title={recording ? 'Stop (Esc)' : 'Record'}
         style={recording ? { ['--lvl' as any]: levels.at(-1) ?? 0 } : undefined}
@@ -156,12 +139,12 @@ function Recorder({ onDone }: { onDone: (patch: Partial<AudioData>) => void }) {
         ) : (
           <>
             <div className="au-rec-title">Voice memo</div>
-            <div className="xs muted">{err ?? <>Tap to record. While recording, tap <b>Mark</b> or press <span className="kbd">M</span> to drop markers.</>}</div>
+            <div className="xs muted">{err ?? <>{active ? 'Another recording is running.' : 'Tap to record, then keep writing. Each block you write is linked to that moment.'}</>}</div>
           </>
         )}
       </div>
       {recording && (
-        <button className="btn au-mark-btn" onClick={mark} title="Drop a marker (M)"><Flag size={15} /> Mark</button>
+        <button className="btn au-mark-btn" onClick={() => markRecording()} title="Drop a marker (M)"><Flag size={15} /> Mark</button>
       )}
     </div>
   );
@@ -216,6 +199,19 @@ function Player({ block, editable, update }: BlockProps<AudioData>) {
     if (a) a.currentTime = v;
     setT(v);
   };
+  // "Play from here" on a block that was written during this recording.
+  const playFrom = useRef<number | null>(null);
+  const playAt = (s: number) => {
+    const a = audio.current;
+    if (!a || !url) { playFrom.current = s; return; }
+    seek(s);
+    a.playbackRate = speed;
+    a.play().catch((e) => toast('Could not play: ' + e.message, { tone: 'err' }));
+  };
+  const playAtRef = useRef(playAt);
+  playAtRef.current = playAt;
+  useEffect(() => onPlayAt(block.id, (s) => playAtRef.current(s)), [block.id]);
+  useEffect(() => { if (url && playFrom.current != null) { const s = playFrom.current; playFrom.current = null; playAtRef.current(s); } }, [url]);
   const seekFromEvent = (e: React.PointerEvent) => {
     const r = wave.current!.getBoundingClientRect();
     seek(((e.clientX - r.left) / r.width) * (dur || 1));
@@ -292,13 +288,14 @@ function Player({ block, editable, update }: BlockProps<AudioData>) {
             {d.recordedAt && <span className="muted hide-phone">· {new Date(d.recordedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>}
             <span className="spacer" />
             {missing && <span className="chip red">File missing on this device</span>}
+            {!!d.links?.length && <span className="muted hide-phone" title="Blocks written while this was recorded. Use the play button beside a block to hear that moment.">· {d.links.length} linked {d.links.length === 1 ? 'block' : 'blocks'}</span>}
             {editable && <button className="btn sm au-ghost" onClick={addMarker} title="Add a marker here (M)"><Flag size={13} /> Mark</button>}
             <button className="btn sm au-ghost tnum" onClick={cycleSpeed} title="Playback speed" aria-label={`Speed ${speed}×`}>{speed}×</button>
             <button className="btn icon sm au-ghost" onClick={async () => { const f = d.fileId && (await getFile(d.fileId)); if (f) download(f.name, f.blob); }} aria-label="Download" title="Download"><Download size={14} /></button>
             {editable && (
               <button className="btn icon sm au-ghost" title="Record again" aria-label="Record again" onClick={async () => {
                 if (await confirmDialog({ title: 'Record again?', message: 'The current recording and its markers will be replaced. The old version stays in this page’s history.', confirm: 'Record again', danger: true })) {
-                  update({ fileId: undefined, duration: undefined, peaks: undefined, markers: [] });
+                  update({ fileId: undefined, duration: undefined, peaks: undefined, markers: [], links: undefined });
                 }
               }}><RotateCcw size={14} /></button>
             )}

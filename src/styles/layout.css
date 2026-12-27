@@ -1166,3 +1166,17 @@ button.st-item:hover {
 .page-link:focus-visible {
   outline-offset: -2px;
 }
+
+/* Storage status that offers to install the app */
+.st-item.info svg,
+.st-phone.info svg {
+  color: var(--accent);
+}
+.st-install {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+.sb-sample {
+  margin-top: 4px;
+}

@@ -11,6 +11,8 @@ interface AskReq {
   danger?: boolean;
   message?: string;
   input?: boolean;
+  /** Hide what is typed. */
+  password?: boolean;
   options?: { value: string; label: string }[];
   resolve: (v: string | null) => void;
 }
@@ -64,7 +66,7 @@ export function DialogHost() {
                 {req.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             ) : (
-              <input ref={ref} className="input" value={v} placeholder={req.placeholder} onChange={(e) => setV(e.target.value)} />
+              <input ref={ref} className="input" type={req.password ? 'password' : 'text'} autoComplete={req.password ? 'off' : undefined} value={v} placeholder={req.placeholder} onChange={(e) => setV(e.target.value)} />
             )}
           </div>
         )}

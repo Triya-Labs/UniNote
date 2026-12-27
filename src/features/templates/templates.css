@@ -1,0 +1,43 @@
+.tg-none {
+  margin: 0 0 8px;
+}
+.tg-list {
+  overflow: hidden;
+}
+.tg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+.tg-row + .tg-row {
+  border-top: 1px solid var(--line);
+}
+.tg-seg {
+  flex-wrap: wrap;
+}
+.tg-group {
+  margin-bottom: 22px;
+}
+.tg-h {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+.tg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.tg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+  line-height: 1.4;
+  transition: border-color var(--dur);
+}
+.tg-card:hover {
+  border-color: var(--accent);
+}

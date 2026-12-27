@@ -1,8 +1,9 @@
-import type { Block, PageKind } from './types';
-import { makeBlock, txt, h } from './blocks/defaults';
+import type { Block, PageKind, UseCase } from './types';
+import { makeBlock, txt } from './blocks/defaults';
 import { uid } from './util/id';
 import {
   FileText, Calculator, FlaskConical, HardHat, BookOpen, Users, Scale, ListChecks, CalendarDays, Zap, ClipboardList, Stamp,
+  GraduationCap, PencilRuler, Microscope, Sigma,
   type LucideIcon
 } from 'lucide-react';
 
@@ -96,8 +97,60 @@ export const KINDS: KindDef[] = [
       section('Steps'), makeBlock('checklist', { items: [1, 2, 3].map((n) => ({ id: uid(), text: `Step ${n}`, done: false })) }),
       section('Sign-off'), makeBlock('stamp', { kind: 'signature', at: Date.now() })
     ]
+  },
+  {
+    id: 'lecture', name: 'Lecture notes', icon: GraduationCap, blurb: 'Recording, notes, key points, questions to ask',
+    header: ['Course', 'Topic', 'Lecturer', 'Date'],
+    blocks: () => [
+      makeBlock('audio'),
+      section('Notes'), txt(''),
+      section('Key points'), txt('', 'bullet'),
+      section('Questions'), callout('question')
+    ]
+  },
+  {
+    id: 'problem', name: 'Problem set', icon: PencilRuler, blurb: 'Given, find, solution, check with units',
+    header: ['Course', 'Problem no.', 'Date'],
+    blocks: () => [
+      section('Given'), makeBlock('calc', { source: '' }),
+      section('Find'), txt('', 'bullet'),
+      section('Solution'), makeBlock('sketch', { height: 220, caption: '' }), txt(''),
+      section('Check'), makeBlock('calc', { source: '' })
+    ]
+  },
+  {
+    id: 'lab', name: 'Lab report', icon: Microscope, blurb: 'Aim, theory, method, results, uncertainty, conclusion',
+    header: ['Course', 'Experiment', 'Partners', 'Date'],
+    blocks: () => [
+      section('Aim'), txt(''),
+      section('Theory'), makeBlock('equation'),
+      section('Method'), txt('', 'numbered'),
+      section('Results'), makeBlock('table'),
+      section('Analysis'), makeBlock('calc', { source: '' }),
+      section('Uncertainty'), txt(''),
+      section('Conclusion'), txt('')
+    ]
+  },
+  {
+    id: 'formula', name: 'Formula sheet', icon: Sigma, blurb: 'Collects the numbered equations of its notebook',
+    header: ['Course'],
+    blocks: () => [txt('')]
   }
 ];
+
+/** Page kinds that come first (after the free note) for each use; the rest follow in their usual order. */
+const FIRST: Record<UseCase, PageKind[]> = {
+  student: ['lecture', 'problem', 'lab', 'formula'],
+  engineer: ['calc', 'site', 'meeting', 'procedure'],
+  researcher: ['experiment', 'literature', 'lab', 'meeting'],
+  professional: ['meeting', 'decision', 'procedure', 'literature']
+};
+
+export function kindsFor(use?: UseCase): KindDef[] {
+  const first: PageKind[] = ['free', ...FIRST[use ?? 'engineer']];
+  const rank = (k: KindDef) => { const i = first.indexOf(k.id); return i < 0 ? first.length : i; };
+  return KINDS.map((k, i) => ({ k, i })).sort((a, b) => rank(a.k) - rank(b.k) || a.i - b.i).map((x) => x.k);
+}
 
 export const SYSTEM_KINDS: Record<string, { name: string; icon: LucideIcon }> = {
   journal: { name: 'Journal day', icon: CalendarDays },

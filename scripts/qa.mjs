@@ -18,7 +18,7 @@ for (const [id, title] of pages) {
   await page.waitForTimeout(700);
   await page.screenshot({ path: `${outDir}/p${i++}-${title.replace(/[^a-z0-9]+/gi, '_').slice(0, 30)}.png`, fullPage: false });
 }
-for (const r of [{ name: 'library' }, { name: 'scratch' }, { name: 'register' }, { name: 'actions' }, { name: 'settings' }, { name: 'day', date: new Date().toISOString().slice(0, 10) }]) {
+for (const r of [{ name: 'library' }, { name: 'scratch' }, { name: 'register' }, { name: 'actions' }, { name: 'settings' }, { name: 'study' }, { name: 'templates' }, { name: 'trash' }, { name: 'day', date: new Date().toISOString().slice(0, 10) }]) {
   await nav(r);
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${outDir}/r-${r.name}.png` });

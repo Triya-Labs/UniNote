@@ -1,10 +1,10 @@
 import Dexie, { type Table } from 'dexie';
 import type {
-  Vault, Notebook, Page, Source, Snapshot, Revision, FileRec, SavedView, CustomKind
+  Vault, Notebook, Page, Source, Snapshot, Revision, FileRec, SavedView, CustomKind, StudyCard
 } from './types';
 
 /** Bump when the stored shape changes; add a `version(n).stores().upgrade()` block below and keep the old ones. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 class UniNoteDB extends Dexie {
   vaults!: Table<Vault, string>;
@@ -16,6 +16,7 @@ class UniNoteDB extends Dexie {
   files!: Table<FileRec, string>;
   views!: Table<SavedView, string>;
   kinds!: Table<CustomKind, string>;
+  cards!: Table<StudyCard, string>;
   meta!: Table<{ key: string; value: any }, string>;
 
   constructor() {
@@ -38,6 +39,8 @@ class UniNoteDB extends Dexie {
     this.version(2).stores({
       pages: 'id, vaultId, notebookId, journalDate, updatedAt, parentId'
     }).upgrade((tx) => tx.table('meta').put({ key: 'schemaVersion', value: 2 }));
+    // v3: study cards.
+    this.version(3).stores({ cards: 'id, vaultId' }).upgrade((tx) => tx.table('meta').put({ key: 'schemaVersion', value: 3 }));
   }
 }
 

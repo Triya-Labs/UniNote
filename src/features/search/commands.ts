@@ -2,12 +2,16 @@
 import {
   FilePlus2, FolderPlus, CalendarDays, Zap, Library, ClipboardList, ListTodo, Settings, Palette, Sun, Moon, HardHat,
   PanelLeft, PanelRight, Printer, FileDown, Archive, Keyboard, GitBranch, Lock, Inbox, CalendarRange, Pin, PenTool,
-  Ruler, KeyRound, type LucideIcon, Undo2, Redo2, Trash2 } from 'lucide-react';
+  Ruler, KeyRound, type LucideIcon, Undo2, Redo2, Trash2,
+  GalleryVerticalEnd, Replace, Tags, FolderInput, LayoutTemplate, ListChecks, Sparkles, SquareStack } from 'lucide-react';
 import {
   useStore, setUI, navigate, openJournal, currentPageId, vaultNotebooks, systemNotebook, createNotebook, settings,
   updateSettings, startNewRevision, sealPage, putPage, toast, ensureJournal, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../../store';
 import { exportPageMarkdown, exportVault, printPage } from '../export';
 import { ask, confirmDialog } from '../../ui/Dialogs';
+import { hasSample, removeSample } from '../../sample';
+import { openCardDialog } from '../study/cards';
+import { selectAllBlocks } from '../../editor/multi';
 import { isoDate } from '../../util/dates';
 import type { ThemeName } from '../../types';
 
@@ -54,6 +58,12 @@ export function getCommands(): Command[] {
     { id: 'library', title: 'Open Library', sub: 'Standards, papers, datasheets', icon: Library, keywords: 'sources references bibliography', run: () => navigate({ name: 'library' }) },
     { id: 'registers', title: 'Registers', sub: 'Assumptions, questions, decisions, warnings, to verify', icon: ClipboardList, keywords: 'assumption decision question warning verify', run: () => navigate({ name: 'register', notebookId: page && !useStore.getState().notebooks[page.notebookId]?.system ? page.notebookId : undefined }) },
     { id: 'actions', title: 'Actions', sub: 'Checklist items with owner or due date', icon: ListTodo, keywords: 'todo tasks due owner', run: () => navigate({ name: 'actions' }) },
+    { id: 'study', title: 'Review study cards', sub: 'Cards due today', icon: GalleryVerticalEnd, keywords: 'flashcards spaced repetition learn exam quiz', run: () => navigate({ name: 'study' }) },
+    { id: 'new-card', title: 'New study card', icon: SquareStack, keywords: 'flashcard add create', run: () => openCardDialog({ front: '', back: '' }) },
+    { id: 'find-replace', title: 'Find and replace', sub: 'On this page or across a notebook', icon: Replace, kbd: 'Ctrl H', keywords: 'substitute change text', run: () => setUI({ dialog: { name: 'find' } }) },
+    { id: 'tags', title: 'Manage tags', sub: 'Rename or merge', icon: Tags, keywords: 'tag rename merge', run: () => setUI({ dialog: { name: 'tags' } }) },
+    { id: 'templates', title: 'Templates and worked examples', sub: 'Civil, mechanical, electrical, chemical', icon: LayoutTemplate, keywords: 'gallery sample calculation page kind share', run: () => navigate({ name: 'templates' }) },
+    { id: 'import-app', title: 'Import from Notion, OneNote or Evernote', icon: FolderInput, keywords: 'migrate move notes another app enex', run: () => setUI({ dialog: { name: 'import' } }) },
     { id: 'trash', title: 'Open Trash', sub: 'Restore deleted pages and notebooks', icon: Trash2, keywords: 'deleted recover restore bin undelete', run: () => navigate({ name: 'trash' }) },
     { id: 'settings', title: 'Settings', icon: Settings, keywords: 'preferences options backup storage', run: () => navigate({ name: 'settings' }) },
     { id: 'undo', title: canUndo() ? `Undo: ${undoLabel()}` : 'Undo (nothing to undo)', sub: 'Block changes: insert, delete, move, turn into, table edits', icon: Undo2, kbd: 'Ctrl Z', keywords: 'revert back history', run: () => { undo(); } },
@@ -74,7 +84,9 @@ export function getCommands(): Command[] {
     { id: 'backup', title: 'Export vault backup', sub: 'One archive: pages, attachments and history', icon: Archive, keywords: 'backup archive zip download save', run: () => { void exportVault(); } }
   ];
   if (st.lockPin) cmds.push({ id: 'lock', title: 'Lock app now', icon: KeyRound, keywords: 'pin lock secure', run: () => setUI({ locked: true }) });
+  if (hasSample()) cmds.push({ id: 'remove-sample', title: 'Remove sample notes', sub: 'Moves them to the trash', icon: Sparkles, keywords: 'delete example demo', run: () => { void removeSample(); } });
   if (page) {
+    cmds.push({ id: 'select-all', title: 'Select all blocks', sub: 'To move, copy or delete them', icon: ListChecks, keywords: 'multiple several', run: () => selectAllBlocks(page.id) });
     cmds.push(
       { id: 'print', title: 'Print page', sub: page.title || 'Untitled', icon: Printer, kbd: 'Ctrl P', keywords: 'pdf paper', run: () => printPage(page.id) },
       { id: 'md', title: 'Export page Markdown', sub: page.title || 'Untitled', icon: FileDown, keywords: 'download md text', run: () => exportPageMarkdown(page) },

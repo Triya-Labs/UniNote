@@ -7,6 +7,9 @@ export type UnitSystem = 'SI' | 'US';
 export type PaperStyle = 'blank' | 'ruled' | 'grid' | 'engineering' | 'isometric' | 'dot';
 export type ThemeName = 'paper' | 'dark' | 'sunlight';
 
+/** What the vault is for; sets the sample notes and which page kinds come first. */
+export type UseCase = 'student' | 'engineer' | 'researcher' | 'professional';
+
 export interface VaultSettings {
   units: UnitSystem;
   paper: PaperStyle;
@@ -22,6 +25,8 @@ export interface VaultSettings {
   onboarded: boolean;
   lockPin?: string; // optional app lock (prototype: stored as-is)
   dock: 'left' | 'right'; // pen palette dock side
+  useCase?: UseCase;
+  dueBadge?: boolean; // count of due actions on the app icon (default on)
 }
 
 export interface Vault {
@@ -53,6 +58,7 @@ export interface Notebook {
   properties?: PropertyDef[];
   print?: { paper: 'A4' | 'Letter' | 'A3'; margins: number; logo?: string };
   trashed?: boolean;
+  sample?: number; // part of the sample notes; the time they were added
 }
 
 export type PageKind =
@@ -64,6 +70,10 @@ export type PageKind =
   | 'meeting'
   | 'decision'
   | 'procedure'
+  | 'lecture'
+  | 'problem'
+  | 'lab'
+  | 'formula'
   | 'journal'
   | 'capture'
   | 'register'
@@ -123,6 +133,7 @@ export interface Page {
   trashedKids?: ID[]; // sub-pages moved up when this page was trashed; restoring it re-attaches them
   aliases?: string[]; // earlier titles, so links that could not be rewritten still resolve
   renamedFrom?: string; // title before a rename still being typed
+  sample?: number; // part of the sample notes; equal to updatedAt until someone edits the page
 }
 
 // ---------------------------------------------------------------- Blocks
@@ -208,6 +219,8 @@ export interface EquationData {
   latex: string;
   label?: string;
   numbered: boolean;
+  /** Formula sheets: the equation this one was collected from. */
+  origin?: { pageId: ID; blockId: ID; latex: string }; // latex as it was when collected
 }
 
 export interface CalcData {
@@ -381,6 +394,8 @@ export interface AudioData {
   caption: string;
   peaks?: number[]; // 0..1 level samples for the waveform (about 10 per second)
   recordedAt?: number;
+  /** Blocks written while this was being recorded, with the second each was first touched. */
+  links?: { blockId: ID; t: number }[];
 }
 
 export interface MirrorData {
@@ -438,6 +453,7 @@ export interface Source {
   /** PDF highlights; rects are [x, y, w, h] as fractions of the page width / height; page is 1-based. */
   highlights?: { id: ID; page: number; rects: number[][]; text: string; at: number; blockId?: ID; pageId?: ID }[];
   lastPage?: number; // last page read in the PDF reader
+  sample?: number; // part of the sample notes
   /** Ink drawn over the PDF in the reader: page number (1-based) → strokes in page-relative units (width 1000). */
   ink?: Record<number, InkStroke[]>;
 }
@@ -489,6 +505,7 @@ export interface SavedView {
   name: string;
   query: string;
   icon?: string;
+  sample?: number; // part of the sample notes
 }
 
 export interface CustomKind {
@@ -498,4 +515,22 @@ export interface CustomKind {
   icon: string;
   header: string[];
   blocks: Block[];
+}
+
+/** A question and answer reviewed on a spaced schedule (features/study). Text is inline markup; `$$…$$` is display maths. */
+export interface StudyCard {
+  id: ID;
+  vaultId: ID;
+  front: string;
+  back: string;
+  pageId?: ID; // where it came from
+  blockId?: ID;
+  createdAt: number;
+  updatedAt: number;
+  due: string; // ISO date
+  interval: number; // days until the next review after the last one; 0 = new or being relearned
+  ease: number; // interval multiplier, 1.3 or more
+  reps: number; // correct answers in a row
+  lapses: number;
+  reviewedAt?: number;
 }

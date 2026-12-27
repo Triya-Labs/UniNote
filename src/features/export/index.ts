@@ -8,7 +8,7 @@ import { setUI, toast, flush, useStore, getFile, vaultPages } from '../../store'
 import { pageFileIds, attachmentPath, dateStamp } from './files';
 import { pageMarkdownWithAssets } from './markdown';
 
-export { exportVault, importArchive, importAny, importMarkdown, exportNotebook, lastBackupInfo } from './archive';
+export { exportVault, importArchive, importAny, importMarkdown, exportNotebook, lastBackupInfo, hasBackupPassword, setBackupPassword } from './archive';
 export { exportReviewFile, importReview, pickAndImportReview } from './review';
 export { BackupReminder, BackupCard, useBackupStatus } from './BackupReminder';
 export { parseMarkdown } from './markdown';

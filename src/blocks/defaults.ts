@@ -53,9 +53,18 @@ export function makeBlock<T = any>(type: BlockType, data?: Partial<T>): Block<T>
   return { id: uid(), type, data: { ...defaultData(type), ...(data || {}) }, createdAt: now, updatedAt: now };
 }
 
-/** Deep clone blocks with fresh ids (for templates / duplication). */
+/** Deep clone blocks with fresh ids (for templates / duplication). References between the copied blocks (a plot to its
+ *  table, a link to an equation, a recording to what was written) point at the copies. */
 export function cloneBlocks(blocks: Block[]): Block[] {
-  return blocks.map((b) => ({ ...structuredClone(b), id: uid(), createdAt: Date.now(), updatedAt: Date.now() }));
+  const ids = new Map(blocks.map((b) => [b.id, uid()]));
+  const walk = (v: any): any => {
+    if (typeof v === 'string') return ids.get(v) ?? (v.includes('((') ? v.replace(/\(\(([a-z0-9]+)\)\)/g, (m, id) => (ids.has(id) ? `((${ids.get(id)}))` : m)) : v);
+    if (!v || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map(walk);
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+  };
+  const now = Date.now();
+  return blocks.map((b) => ({ ...structuredClone(b), data: walk(structuredClone(b.data)), id: ids.get(b.id)!, createdAt: now, updatedAt: now }));
 }
 
 export const txt = (text: string, variant: any = 'p') => makeBlock('text', { text, variant });

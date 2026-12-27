@@ -18,6 +18,17 @@ import { SettingsView } from './features/settings/SettingsView';
 import { RegisterView } from './features/registers/RegisterView';
 import { ActionsView } from './features/registers/ActionsView';
 import { TrashView } from './features/trash/TrashView';
+import { StudyView } from './features/study/StudyView';
+import { CardDialog } from './features/study/CardDialog';
+import { cardFromBlock } from './features/study/cards';
+import { FindReplace } from './features/find/FindReplace';
+import { TagManager } from './features/tags/TagManager';
+import { TemplatesView } from './features/templates/TemplatesView';
+import { ImportDialog } from './features/import/ImportDialog';
+import { DueBadge } from './features/registers/DueBadge';
+import { FolderBackup } from './features/export/FolderBackup';
+import { MultiBar } from './editor/MultiBar';
+import { installPhrase } from './editor/phrase';
 import { DayView } from './features/day/DayView';
 import { CompareView } from './features/history/CompareView';
 import { PrintView } from './features/print/PrintView';
@@ -65,6 +76,7 @@ export function App() {
   // Paste and file drops into the page; the browser menu's Undo inside blocks.
   useEffect(installTransfer, []);
   useEffect(installNativeUndo, []);
+  useEffect(installPhrase, []);
 
   // Global keyboard shortcuts.
   useEffect(() => {
@@ -93,6 +105,12 @@ export function App() {
       else if (mod && !typing && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')) { e.preventDefault(); redo(); }
       // Ctrl+/ opens the shortcut sheet anywhere, also while typing (the sheet reads the focused block type as it opens).
       else if (mod && !e.altKey && (e.key === '/' || e.key === '?' || e.code === 'Slash')) { e.preventDefault(); setUI((u) => ({ shortcutsOpen: !u.shortcutsOpen })); }
+      else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h') { if (currentPageId()) { e.preventDefault(); setUI({ dialog: { name: 'find' } }); } }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'e') {
+        const el = (e.target as HTMLElement)?.closest?.<HTMLElement>('[data-block]');
+        const pid = el?.closest<HTMLElement>('.page-scroll')?.dataset.page;
+        if (el && pid) { e.preventDefault(); cardFromBlock(pid, el.dataset.block!); }
+      }
       else if (mod && e.key.toLowerCase() === 'p') { const pid = currentPageId(); if (pid) { e.preventDefault(); setUI({ printPageId: pid }); } }
       else if (e.altKey && e.key === 'ArrowLeft' && !typing) { e.preventDefault(); goBack(); }
       else if (e.key === '?' && !typing) { e.preventDefault(); setUI({ shortcutsOpen: true }); }
@@ -129,6 +147,8 @@ export function App() {
       case 'day': return <DayView date={r.date} />;
       case 'notebook': return <NotebookView notebookId={r.notebookId} />;
       case 'trash': return <TrashView />;
+      case 'study': return <StudyView />;
+      case 'templates': return <TemplatesView />;
       case 'settings': return <SettingsView />;
     }
   })();
@@ -163,10 +183,17 @@ export function App() {
       <CompareView />
       <PrintView />
       <SlashHost />
+      <MultiBar />
+      <FindReplace />
+      <TagManager />
+      <CardDialog />
+      <ImportDialog />
       <SourcePickerHost />
       <DialogHost />
       <InstallNudge />
       <BackupReminder />
+      <FolderBackup />
+      <DueBadge />
       <Toasts />
       <LockScreen />
       {tab !== 'writer' && <TabOverlay role={tab} />}

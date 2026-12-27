@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MoreHorizontal, Lock, Stamp as StampIcon, FileDown, Printer, Copy, Trash2, Pin, PinOff, Layers, Grid3x3, GitCompare,
   BookmarkPlus, ShieldCheck, Send, Inbox, FolderInput, Ruler, Eye, EyeOff, AlertCircle, Tag, X, FilePlus2, Columns2, Hash, FileCode2,
-  Users, ListPlus, FileType2, Sigma
+  Users, ListPlus, FileType2, Sigma, Replace
 } from 'lucide-react';
 import type { Page, PaperStyle, StatusState, PropertyDef } from '../types';
 import {
@@ -11,13 +11,15 @@ import {
 } from '../store';
 import { evaluatePage } from '../calc/engine';
 import { flashCalcLine } from '../calc/events';
-import { KINDS, kindName, kindIcon, kindDef } from '../kinds';
+import { kindsFor, kindName, kindIcon, kindDef } from '../kinds';
 import { BlockList } from '../editor/BlockList';
 import { Menu, type MenuEntry } from '../ui/Popover';
 import { ask, confirmDialog } from '../ui/Dialogs';
 import { countUnsourced } from '../calc/api';
 import { exportPageMarkdown, exportPageHtml, exportPageDocx, exportPageLatex, printPage, exportReviewFile, pickAndImportReview } from '../features/export';
 import { focusBlock } from '../editor/focus';
+import { pageWords } from '../util/words';
+import { FormulaBar } from '../features/study/FormulaBar';
 import { isoDateTime, relTime, longDate, isoDate, hhmm } from '../util/dates';
 
 const PAPERS: { id: PaperStyle; label: string }[] = [
@@ -38,8 +40,9 @@ export function PageView({ pageId, embedded = false }: { pageId: string; embedde
     <div className={`page-scroll paper-${paper}`} data-page={page.id}>
       <article className={'page' + (page.locked ? ' is-locked' : '') + (page.sealed ? ' is-sealed' : '')}>
         <PageHead page={page} embedded={embedded} />
+        {page.kind === 'formula' && <FormulaBar page={page} />}
         <BlockList page={page} editable={!page.locked} embedded={false} />
-        <PageFoot createdAt={page.createdAt} updatedAt={page.updatedAt} lat={page.capture?.place?.lat} lon={page.capture?.place?.lon} />
+        <PageFoot createdAt={page.createdAt} updatedAt={page.updatedAt} lat={page.capture?.place?.lat} lon={page.capture?.place?.lon} words={pageWords(page.blocks)} />
       </article>
     </div>
   );
@@ -97,7 +100,7 @@ const PageHead = memo(function PageHead({ page, embedded }: { page: Page; embedd
     {
       label: 'Page kind', icon: Layers, sub: kindName(page.kind), disabled: !editable,
       children: [
-        ...KINDS.map((k) => ({ label: k.name, icon: k.icon, onSelect: () => changeKind(page, k.id) })),
+        ...kindsFor(settings().useCase).map((k) => ({ label: k.name, icon: k.icon, onSelect: () => changeKind(page, k.id) })),
         ...useStore.getState().customKinds.map((k) => ({ label: k.name, icon: StampIcon, onSelect: () => updatePage(page.id, { kind: `custom:${k.id}` }) }))
       ]
     },
@@ -142,6 +145,7 @@ const PageHead = memo(function PageHead({ page, embedded }: { page: Page; embedd
       }
     } as MenuEntry] : []),
     '-',
+    { label: 'Find and replace…', icon: Replace, kbd: 'Ctrl+H', onSelect: () => setUI({ dialog: { name: 'find' } }) },
     { label: 'Print / PDF', icon: Printer, kbd: 'Ctrl+P', onSelect: () => printPage(page.id) },
     { label: 'Export Markdown', icon: FileDown, onSelect: () => exportPageMarkdown(page) },
     { label: 'Export single HTML file', icon: FileCode2, onSelect: () => exportPageHtml(page) },
@@ -315,10 +319,10 @@ const Tags = memo(function Tags({ page, editable }: { page: Page; editable: bool
   );
 });
 
-const PageFoot = memo(function PageFoot({ createdAt, updatedAt, lat, lon }: { createdAt: number; updatedAt: number; lat?: number; lon?: number }) {
+const PageFoot = memo(function PageFoot({ createdAt, updatedAt, lat, lon, words }: { createdAt: number; updatedAt: number; lat?: number; lon?: number; words: number }) {
   return (
     <footer className="page-foot xs muted">
-      Created {isoDateTime(createdAt)} · Edited {relTime(updatedAt)}
+      Created {isoDateTime(createdAt)} · Edited {relTime(updatedAt)}<span className="show-phone">&nbsp;· {words.toLocaleString()} {words === 1 ? 'word' : 'words'}</span>
       {lat != null && lon != null && <> · 📍 {lat.toFixed(4)}, {lon.toFixed(4)}</>}
     </footer>
   );

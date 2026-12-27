@@ -493,8 +493,8 @@ async function loadMammoth(): Promise<any> {
 
 const IMG_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/webp': 'webp', 'image/tiff': 'tiff', 'image/svg+xml': 'svg', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf' };
 
-/** Pure conversion: a .docx blob → Markdown plus the images it embeds (named `attachments/<n>.<ext>`). */
-export async function docxToMarkdown(file: Blob): Promise<{ markdown: string; images: { name: string; blob: Blob }[] }> {
+/** A .docx blob → HTML plus the images it embeds (named `attachments/<n>.<ext>`). */
+export async function docxToHtml(file: Blob): Promise<{ html: string; images: { name: string; blob: Blob }[] }> {
   const mammoth = await loadMammoth();
   const images: { name: string; blob: Blob }[] = [];
   let n = 0;
@@ -507,9 +507,14 @@ export async function docxToMarkdown(file: Blob): Promise<{ markdown: string; im
   });
   const arrayBuffer = await blobToArrayBuffer(file);
   const res = await mammoth.convertToHtml({ arrayBuffer }, { convertImage, ignoreEmptyParagraphs: true });
-  const doc = new DOMParser().parseFromString(`<!doctype html><body>${res.value}</body>`, 'text/html');
-  const markdown = htmlToMarkdown(doc.body);
-  return { markdown, images };
+  return { html: res.value, images };
+}
+
+/** Pure conversion: a .docx blob → Markdown plus its images. */
+export async function docxToMarkdown(file: Blob): Promise<{ markdown: string; images: { name: string; blob: Blob }[] }> {
+  const { html, images } = await docxToHtml(file);
+  const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}</body>`, 'text/html');
+  return { markdown: htmlToMarkdown(doc.body), images };
 }
 
 // ------------------------------------------------------------------ import: Markdown → page
