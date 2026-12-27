@@ -39,4 +39,6 @@ Vite · React 19 · TypeScript · zustand · Dexie (IndexedDB) · mathjs (units)
 
 ## Deploy
 
+Pushing a `v*` tag deploys to https://uninote.openengtools.com on Cloudflare (`.github/workflows/deploy.yml`; setup in `docs/DEPLOY.md`).
+
 `.github/workflows/pages.yml` builds with `BASE=/<repo>/` and publishes to GitHub Pages on every push to `main` (enable Pages → "GitHub Actions" in the repo settings once).

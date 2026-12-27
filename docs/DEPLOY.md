@@ -74,10 +74,34 @@ location /uninote/ {
   Permissions-Policy: camera=(self), microphone=(self), geolocation=(self), screen-wake-lock=(self)
 ```
 
+### Production releases (version tags)
+
+`.github/workflows/deploy.yml` deploys to https://uninote.openengtools.com whenever a tag starting with `v` is pushed. It
+runs the type check and unit tests first, and a failure stops the release.
+
+```bash
+git checkout main && git pull
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+One-time setup:
+
+1. In the Cloudflare dashboard, create an API token from the "Edit Cloudflare Workers" template, limited to the account that
+   owns the `uninote` Worker and the `openengtools.com` zone. That zone must be in the same account.
+2. In GitHub, add it under Settings → Secrets and variables → Actions as `CLOUDFLARE_API_TOKEN`.
+3. In Cloudflare, open Workers & Pages → `uninote` → Settings → Builds and select **Disconnect**. Otherwise Workers Builds
+   keeps deploying every push to `main` to the same Worker, and so to the same domain, without a tag.
+
+The first release attaches the domain to the Worker, and Cloudflare creates the DNS record and certificate. If
+`uninote.openengtools.com` already has a CNAME record pointing somewhere else, delete that record first.
+
+To roll back, use Deployments on the Worker in Cloudflare, or re-run the workflow of an earlier tag.
+
 ### Cloudflare Workers (static assets)
 
-`wrangler.jsonc` at the repository root deploys `dist/` as Worker static assets with SPA fallback. In the Cloudflare
-dashboard the Workers Builds settings for the project should be: build command `npm run build`, deploy command
+`wrangler.jsonc` at the repository root deploys `dist/` as Worker static assets with SPA fallback. Production uses the
+tag workflow above. If you deploy with Workers Builds instead, its settings in the Cloudflare dashboard should be: build command `npm run build`, deploy command
 `npx wrangler deploy`, root directory `/`. Leave `BASE` unset (the Worker serves from `/`). Cloudflare adds its own
 caching; the headers in §2 can be set with a `public/_headers` file (Workers static assets honour it). `.npmrc` sets
 `playwright_skip_browser_download=1` so the hosted install does not try to download browsers (the smoke job installs
